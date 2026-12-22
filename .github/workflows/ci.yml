@@ -111,3 +111,8 @@ jobs:
             --verify-tag --generate-notes --title "Polyhedra $GITHUB_REF_NAME" \
             "Polyhedra-$GITHUB_REF_NAME-macOS-arm64.zip" \
             "Polyhedra-$GITHUB_REF_NAME-Windows-x64.zip"
+      - name: Publish signed VST3 packages for MG Launcher
+        uses: MalevolentGods/mg-catalog/vst3@9450aca66dab6f188053cfd283f41f042e02ae2f
+        with:
+          token: ${{ github.token }}
+          signing-key: ${{ secrets.MG_VST3_SIGNING_KEY }}
