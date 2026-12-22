@@ -1,0 +1,45 @@
+name: Recover MG Launcher packages
+run-name: Recover MG Launcher packages for ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Polyhedra release tag (e.g. v0.3.0)
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency: recover-launcher-${{ inputs.tag }}
+
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Use the same packager as ci.yml. Never run code from the requested tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MalevolentGods/mg-catalog
+          ref: 9450aca66dab6f188053cfd283f41f042e02ae2f
+          persist-credentials: false
+      - name: Package the existing release archives
+        env:
+          MG_KEY: ${{ secrets.MG_VST3_SIGNING_KEY }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected vX.Y.Z"; exit 1; }
+          # A dispatch runs on main. Give only the packager the release tag context.
+          GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$TAG" python3 plugins.py
+      - name: Verify all four launcher assets are published
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
+            jq -e --arg tag "$TAG" '
+              .isDraft == false and
+              (["mg-plugin.json", "mg-vst3-notices.zip",
+                "mg-polyhedra-\($tag)-mac.zip", "mg-polyhedra-\($tag)-windows.zip"]
+               - [.assets[].name] == [])'
