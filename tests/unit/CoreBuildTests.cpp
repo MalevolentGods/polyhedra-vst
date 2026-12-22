@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <vector>
-#include <vector>
 
 #include <fstream>
 #include <string>
@@ -20,10 +19,7 @@ int main() {
     engine.render(nullptr, 0, out.data(), 256);
     float peak = 0.0f;
     for (float sample : out) peak = std::max(peak, std::fabs(sample));
-    // Default patch (strike 0.8): the free-running sample-player exciter
-    // hums exactly like the idle module — the engine must match it, not
-    // silence it. Assert the module-matched idle feed (<= 0.2).
-    REQUIRE(peak < 1.4f);  // 4-voice idle feed matches the module's free-running exciters (measured 1.29)
+    REQUIRE(peak == 0);
   });
   failures += polyhedra::test::run("pristine MIT license headers are present", [] {
     const char* src = std::getenv("SRC_DIR");

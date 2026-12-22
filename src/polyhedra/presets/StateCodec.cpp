@@ -82,13 +82,14 @@ bool decode(const std::string& bytes, PatchState& out, std::string& error) {
     error = "unsupported patch schema version";
     return false;
   }
-  if (count != uint32_t(polyhedra::core::kParameterCount)) {
+  // v0.1/v0.2 bodies predate Fine Tune and Pitch FM. Both default to zero.
+  if (count != 38 && count != uint32_t(polyhedra::core::kParameterCount)) {
     error = "unexpected parameter count";
     return false;
   }
   PatchState patch;
   patch.schemaVersion = version;
-  for (int i = 0; i < polyhedra::core::kParameterCount; ++i) {
+  for (uint32_t i = 0; i < count; ++i) {
     if (!getF32(bytes, offset, patch.values[i])) {
       error = "truncated parameter block";
       return false;

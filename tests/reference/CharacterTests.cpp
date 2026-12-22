@@ -1,75 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// T024: per-section excitation character (bow/blow/strike) + zero-level silence.
 #include "TestHarness.h"
+#include "polyhedra/core/Engine.h"
+
 #include <cmath>
 #include <vector>
-#include "polyhedra/core/Engine.h"
+
 using namespace polyhedra::core;
 namespace {
-struct Render {
-  float peak = 0.0f;
-  float mean = 0.0f;
-  bool finite = true;
-};
-Render character(float bow, float blow, float strike) {
-  Engine engine(EngineConfig{32000.0, 16, 1, 0});
-  engine.setParameter(kBowLevel, bow);
-  engine.setParameter(kBlowLevel, blow);
-  engine.setParameter(kStrikeLevel, strike);
-  std::vector<VoiceEvent> events = {{VoiceEvent::Kind::NoteOn, 0, 69, 0.9f, 0},
-                                    {VoiceEvent::Kind::NoteOff, 0, 69, 0.0f, 160}};
-  std::vector<float> out(2 * 320);
-  engine.render(events.data(), int(events.size()), out.data(), 320);
-  Render result;
-  double sum = 0.0;
-  // The gated window (frames 0..320 = note held to 160 + tail): sustain
-  // assertions look at the gated half; peak covers the whole render.
-  for (float s : out) {
-    result.peak = std::max(result.peak, std::fabs(s));
-    sum += s;
-    result.finite = result.finite && std::isfinite(s);
+std::vector<float> solo(int source) {
+  Engine engine({32000, 32000, 1, 0});
+  for (int id : {kBowLevel, kBlowLevel, kStrikeLevel})
+    engine.setParameter(id, source == id ? 0.8f : 0.0f);
+  engine.setParameter(kSpace, 0);
+  engine.setParameter(kExciterEnvelopeShape, 1);
+  engine.setParameter(kStrikeMeta, 0.5f);
+  const VoiceEvent notes[]{{VoiceEvent::Kind::NoteOn, 0, 69, 0.8f},
+                           {VoiceEvent::Kind::NoteOff, 0, 69, 0, 16000}};
+  std::vector<float> audio(64000);
+  engine.render(notes, 2, audio.data(), 32000);
+  for (float sample : audio) REQUIRE(std::isfinite(sample));
+  return audio;
+}
+
+double rms(const std::vector<float>& audio, int begin, int end, int channel) {
+  double sum = 0;
+  for (int i = begin; i < end; ++i) {
+    double x = audio[i * 2 + channel];
+    sum += x * x;
   }
-  result.mean = float(sum / out.size());
-  return result;
+  return std::sqrt(sum / (end - begin));
 }
 }
+
 int main() {
   int failures = 0;
-  failures += polyhedra::test::run("bow+strike sustains energy while gated", [] {
-    // The bowed character = strike transient + bow sustain (the module's
-    // bow path responds to the gate/envelope like the hardware).
-    Engine engine(EngineConfig{32000.0, 16, 1, 0});
-    engine.setParameter(kBowLevel, 0.9f);
-    engine.setParameter(kStrikeLevel, 0.4f);
-    engine.setParameter(kBlowLevel, 0.0f);
-    std::vector<VoiceEvent> events = {{VoiceEvent::Kind::NoteOn, 0, 69, 0.9f, 0}};
-    std::vector<float> out(2 * 160);
-    engine.render(events.data(), 1, out.data(), 160);
-    float peak = 0.0f;
-    for (float s : out) peak = std::max(peak, std::fabs(s));
-    REQUIRE(peak > 0.05f);  // sustained bowed energy
+  for (int source : {kBowLevel, kBlowLevel}) {
+    failures += polyhedra::test::run(kParameterTable[source].name, [=] {
+      const auto audio = solo(source);
+      REQUIRE(rms(audio, 8000, 16000, 0) > 0.001);
+      REQUIRE(rms(audio, 8000, 16000, 1) > 0.001);
+      REQUIRE(rms(audio, 30000, 32000, 0) < 1e-5);
+    });
+  }
+  failures += polyhedra::test::run("isolated mallet excites the resonator then stops", [] {
+    const auto audio = solo(kStrikeLevel);
+    REQUIRE(rms(audio, 0, 128, 0) > 0.01);
+    REQUIRE(rms(audio, 512, 2048, 1) > 0.001);
+    REQUIRE(rms(audio, 8000, 16000, 0) < 1e-5);
   });
-  failures += polyhedra::test::run("strike is a decaying impulse", [] {
-    const Render struck = character(0.0f, 0.0f, 0.9f);
-    REQUIRE(struck.finite);
-    REQUIRE(struck.peak > 0.05f);
+  failures += polyhedra::test::run("zero levels silence both channels", [] {
+    for (float sample : solo(-1)) REQUIRE(sample == 0);
   });
-  failures += polyhedra::test::run("zero exciter levels silence the output", [] {
-    const Render silent = character(0.0f, 0.0f, 0.0f);
-    REQUIRE(silent.finite);
-    REQUIRE(silent.peak < 1e-4f);
-  });
-  failures += polyhedra::test::run("blow adds breathy energy", [] {
-    Engine engine(EngineConfig{32000.0, 16, 1, 0});
-    engine.setParameter(kBowLevel, 0.0f);
-    engine.setParameter(kBlowLevel, 0.9f);
-    engine.setParameter(kStrikeLevel, 0.3f);
-    std::vector<VoiceEvent> events = {{VoiceEvent::Kind::NoteOn, 0, 69, 0.9f, 0}};
-    std::vector<float> out(2 * 160);
-    engine.render(events.data(), 1, out.data(), 160);
-    float peak = 0.0f;
-    for (float s : out) peak = std::max(peak, std::fabs(s));
-    REQUIRE(peak > 0.005f);  // breathy excitation reaches the output
-  });
-  return failures == 0 ? 0 : 1;
+  return failures ? 1 : 0;
 }

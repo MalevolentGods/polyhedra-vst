@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// VST3 edit controller (FR-005, FR-019): exposes the 38 frozen registry
+// VST3 edit controller (FR-005, FR-019): exposes the 40 frozen registry
 // parameters, reports editor gestures through the host, and serializes controller state.
 #pragma once
 #include <memory>

@@ -47,11 +47,11 @@ def container(values: list[float], name: str, category: str, author: str, notes:
 def v(shape=.5, bow=.8, bowT=.5, blow=0.0, blowM=.2, blowT=.3, strike=.8,
       strikeM=.2, strikeT=.5, sig=.5, geo=.35, bri=.5, damp=.6, pos=.3,
       model=0, coarse=0, modSpeed=.5, modStrength=0.0, space=.5, spaceD=0,
-      rdiff=.65, rlp=.5):
+      rdiff=.65, rlp=.5, mode=0):
     return [shape, bow, bowT, 0, blow, blowM, 0, blowT, 0, strike, strikeM, 0,
             strikeT, 0, sig, geo, 0, bri, 0, damp, 0, pos, 0, model, coarse,
-            modSpeed, modStrength, space, spaceD, rdiff, rlp, 4, 0, 2,
-            0.8, 0.7, 0, 0]
+            modSpeed, modStrength, space, spaceD, rdiff, rlp, 4, mode, 2,
+            0.8, 0.7, 0, 0, 0, 0]
 
 
 PRESETS: list[tuple[str, str, str, str, list[float]]] = [
@@ -75,7 +75,7 @@ PRESETS: list[tuple[str, str, str, str, list[float]]] = [
      v(bow=0.0, blow=1.0, blowT=.85, blowM=.7, damp=.3, geo=.6, bri=.8, space=1.1)),
     ("Cavern Wind", "blown", "Malevolent Gods",
      "Slow wind through a cavern",
-     v(bow=0.0, blow=.55, blowT=.15, blowM=.6, damp=.2, geo=.25, space=1.8, rlp=.9)),
+     v(bow=0.0, blow=.55, blowT=.15, blowM=.6, damp=.2, geo=.25, space=.95, rlp=.9)),
     ("Pan Pipes", "blown", "Malevolent Gods",
      "Hollow pipe breath",
      v(bow=0.0, blow=.65, blowT=.45, blowM=.5, damp=.5, geo=.5, pos=.7, space=.7)),
@@ -104,8 +104,8 @@ PRESETS: list[tuple[str, str, str, str, list[float]]] = [
      "Five-string chord model",
      v(bow=.65, strike=.35, model=2, geo=.65, damp=.45, pos=.5, space=1.0)),
     ("Frozen Hall", "space", "Malevolent Gods",
-     "Infinite freeze wash",
-     v(bow=.4, strike=.2, space=2.0, rdiff=.9, rlp=1.0)),
+     "Raise Space to 1.75 to freeze the wash",
+     v(bow=.4, strike=.2, space=1.0, rdiff=.9, rlp=1.0)),
     ("Ghost Cathedral", "space", "Malevolent Gods",
      "Deep cathedral reverb",
      v(bow=.5, strike=.3, space=1.7, rdiff=.85, rlp=.85)),
@@ -117,7 +117,7 @@ PRESETS: list[tuple[str, str, str, str, list[float]]] = [
      v(bow=.3, strike=.6, geo=.8, damp=.7, bri=.6, pos=.2, space=.3)),
     ("Alternate Omen", "resonant", "Malevolent Gods",
      "The easter-egg alternate voice",
-     v(bow=.5, strike=.4, space=1.0)),
+     v(bow=.5, strike=.4, space=1.0, mode=1)),
 ]
 
 

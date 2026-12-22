@@ -32,10 +32,18 @@ tresult PLUGIN_API Vst3Controller::initialize(FUnknown* context) {
   if (EditController::initialize(context) != kResultOk) return kResultFalse;
   session_ = std::make_shared<PluginSession>();
   for (int index = 0; index < polyhedra::core::kParameterCount; ++index) {
+    const auto* title = ConstStringTable::instance()->getString(parameterTitle(index));
+    if (index == core::kFineTune || index == core::kPitchFm) {
+      const auto& info = core::kParameterTable[index];
+      auto* pitch = new RangeParameter(title, parameterId(index), STR16("st"),
+                                       info.min, info.max, info.def);
+      pitch->setPrecision(2);
+      parameters.addParameter(pitch);
+      continue;
+    }
     const int32 steps = plugin::parameterStepCount(index);
     Parameter* parameter = new Parameter(
-        Steinberg::ConstStringTable::instance()->getString(parameterTitle(index)), parameterId(index), nullptr,
-        defaultNormalized(index), steps,
+        title, parameterId(index), nullptr, defaultNormalized(index), steps,
         ParameterInfo::kCanAutomate | (steps > 0 ? ParameterInfo::kIsList : 0));
     parameters.addParameter(parameter);
   }

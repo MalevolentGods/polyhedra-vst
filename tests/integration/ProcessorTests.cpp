@@ -71,6 +71,43 @@ struct Host {
 
 int main() {
   int failures = 0;
+  failures += test::run("host automation displays pitch controls in semitones", [] {
+    Host host;
+    for (auto id : {core::kPitchFm, core::kFineTune}) {
+      REQUIRE(host.controller.normalizedParamToPlain(id, 0) == core::kParameterTable[id].min);
+      REQUIRE(host.controller.normalizedParamToPlain(id, 0.5) == 0);
+      REQUIRE(host.controller.normalizedParamToPlain(id, 1) == core::kParameterTable[id].max);
+    }
+  });
+  failures += test::run("host receives native conversion latency and freeze tail", [] {
+    Host host;
+    REQUIRE(host.processor.getTailSamples() == kInfiniteTail);
+    REQUIRE(host.processor.getLatencySamples() == 48);
+    host.setup.sampleRate = 96000;
+    REQUIRE(host.processor.setupProcessing(host.setup) == kResultOk);
+    REQUIRE(host.processor.getLatencySamples() == 96);
+  });
+  failures += test::run("four voices stay quiet before MIDI and bounded on chords", [] {
+    Host host;
+    for (int i = 0; i < 16; ++i) {
+      REQUIRE(host.processor.process(host.data) == kResultOk);
+      for (auto* channel : host.channels)
+        for (int j = 0; j < 128; ++j) REQUIRE(channel[j] == 0);
+    }
+    for (int key : {60, 64, 67, 72}) {
+      Event e{};
+      e.type = Event::kNoteOnEvent;
+      e.noteOn.pitch = key;
+      e.noteOn.velocity = 1;
+      REQUIRE(host.events.addEvent(e) == kResultOk);
+    }
+    for (int i = 0; i < 32; ++i) {
+      REQUIRE(host.processor.process(host.data) == kResultOk);
+      host.events.clear();
+      for (auto* channel : host.channels)
+        for (int j = 0; j < 128; ++j) REQUIRE(std::abs(channel[j]) <= 1);
+    }
+  });
   failures += test::run("dense automation does not drop the last valid point", [] {
     Host host;
     int32 index{};
@@ -172,8 +209,8 @@ int main() {
     reference.setParameter(core::kSpace, 0);
     reference.render(nullptr, 0, expected + 128, 64);
     for (int i = 0; i < 128; ++i) {
-      REQUIRE(host.left[i] == expected[2 * i]);
-      REQUIRE(host.right[i] == expected[2 * i + 1]);
+      REQUIRE(host.left[i] == core::Engine::outputSample(expected[2 * i]));
+      REQUIRE(host.right[i] == core::Engine::outputSample(expected[2 * i + 1]));
     }
   });
   failures += test::run("unsupported processing formats are rejected", [] {

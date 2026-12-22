@@ -2,8 +2,7 @@
 // Polyhedra core engine facade (contracts/engine-adapter.md).
 // Composes pristine Elements components (Voice, OminousVoice, Reverb) with the
 // module's own mixing semantics (part.cc) to provide shared-reverb polyphony.
-// At 48 kHz with identical parameter/event streams the render is bit-exact
-// against a pristine elements::Part (tests/reference/ParityTests.cpp).
+// Native 32 kHz Part audio is converted at the stereo output boundary.
 #pragma once
 #include <cstdint>
 
@@ -35,10 +34,13 @@ class Engine {
   float parameter(int id) const;
 
   // Real-time safe: no allocation, locks, or file I/O. stereoOut is
-  // interleaved L/R, frames frames. Events carry block-relative positions.
+  // interleaved L/R before codec gain. Events carry block-relative positions.
   void render(const VoiceEvent* events, int eventCount, float* stereoOut, int frames);
 
   MeterSnapshot meter() const;
+  int latencySamples() const;
+  // The firmware codec transfer curve without 16-bit truncation.
+  static float outputSample(float sample);
 
   // A host reconfiguration keeps the current voices, envelopes and reverb.
   void setSampleRate(double sampleRate);

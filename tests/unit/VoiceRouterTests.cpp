@@ -32,6 +32,26 @@ VoiceEvent noteOff(int channel, int note, int position = 0) {
 
 int main() {
   int failures = 0;
+  failures += polyhedra::test::run("changing pressure depth preserves an inherited bend", [] {
+    VoiceRouter router;
+    VoiceEvent events[]{noteOn(0, 60, 1), {VoiceEvent::Kind::Bend, 1, 0, 1}, noteOn(1, 67, 1)};
+    router.process(events, 3);
+    REQUIRE(router.voice(0).bendOffset == 1);
+    router.configure(4, MpeMode::Auto, 2, 0.8f, 1, 0);
+    REQUIRE(router.voice(0).bendOffset == 1);
+  });
+  failures += polyhedra::test::run("automating Pressure Depth updates held MPE channels", [] {
+    VoiceRouter router;
+    router.configure(4, MpeMode::Auto, 2, 0.8f, 0, 0);
+    VoiceEvent events[]{noteOn(0, 60, 1), noteOn(1, 67, 1),
+                        {VoiceEvent::Kind::Pressure, 1, 0, 0.75f}};
+    router.process(events, 3);
+    REQUIRE(router.voice(1).pressure == 0);
+    router.configure(4, MpeMode::Auto, 2, 0.8f, 1, 0);
+    REQUIRE(router.voice(1).pressure == 0.75f);
+    REQUIRE(router.voice(0).pressure == 0);
+    REQUIRE(router.strengthFor(1) < router.strengthFor(0));
+  });
 
   failures += polyhedra::test::run("mono last-pressed priority with legato return", [] {
     VoiceRouter router;

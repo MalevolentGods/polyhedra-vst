@@ -180,7 +180,7 @@ int main() {
           ++pairs;
         }
       }
-      REQUIRE(knobs == 18 && faders == 3 && depths == 10 && selectors == 3 && pairs == 4);
+      REQUIRE(knobs == 20 && faders == 3 && depths == 10 && selectors == 3 && pairs == 4);
       for (auto* child : editor.getChildren()) {
         if (auto* label = dynamic_cast<juce::Label*>(child)) {
           if (label->getText() == "Velocity Depth") velocityLabel = label->getBounds();

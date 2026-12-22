@@ -12,7 +12,7 @@
 
 ### Session 2026-12-21
 
-- Q: What should Polyhedra's maximum polyphony (simultaneous sounding notes) be, and what should the out-of-the-box default be? (FR-006) → A: Hardware parity — maximum 4 simultaneous voices (the original module's own limit), default 4.
+- Q: What should Polyhedra's maximum polyphony (simultaneous sounding notes) be, and what should the out-of-the-box default be? (FR-006) → A: Maximum 4 simultaneous voices, default 4. This extends the single-voice firmware.
 - Q: What measurable CPU budget should Polyhedra meet when running a full 4-voice instance with reverb at 48 kHz? (FR-022 / SC-004) → A: Under 5% of one modern CPU core.
 - Q: Should Polyhedra support MPE (per-note pressure and per-note pitch bend) in its first release, or only module-style shared single-channel expression? (FR-004 / FR-013) → A: MPE in v1 — per-note pressure and pitch bend, with automatic fallback to shared single-channel expression.
 - Q: How portable should user presets be — locked inside the plugin's own library, or exportable as files users can back up and share? (FR-010 / SC-006) → A: Export/import — user presets can be saved to portable preset files and re-imported (backup, sharing, cross-platform transfer).
@@ -129,7 +129,7 @@ The user opens the editor and sees a dark, elegant panel design that clearly bel
 - **FR-003**: The plugin MUST respond to standard MIDI note on/off with 1 volt-per-octave-equivalent pitch tracking at equal temperament (A440 reference), including the module's note-range behavior.
 - **FR-004**: The plugin MUST map MIDI velocity to strike/excitation intensity and map channel pressure or mod wheel to the module's pressure/energy behavior, with the mapping depth adjustable by the user. Under MPE input (per-note channels), pressure and expression are applied independently per note; without MPE, expression is shared across all sounding voices (module-style behavior).
 - **FR-005**: The plugin MUST expose every user-relevant Elements parameter as a host-automatable parameter with meaningful names, ranges, and default values matching the module's behavior.
-- **FR-006**: The plugin MUST support user-adjustable polyphony from 1 (monophonic) up to a maximum of 4 simultaneous voices — matching the original module's multi-voice limit — with a factory default of 4, and voice stealing when the limit is reached (per User Story 4's acceptance behavior: no stuck notes, no runaway CPU, no loud artifacts).
+- **FR-006**: The plugin MUST support user-adjustable polyphony from 1 (monophonic) up to a maximum of 4 simultaneous voices with a factory default of 4, and voice stealing when the limit is reached (per User Story 4's acceptance behavior: no stuck notes, no runaway CPU, no loud artifacts).
 - **FR-007**: The plugin MUST process audio glitch-free across the sample rates and buffer sizes hosts commonly use (44.1–192 kHz; buffer sizes from 32 samples up), maintaining pitch accuracy at all rates.
 
 **Presets & state**
@@ -186,7 +186,7 @@ The user opens the editor and sees a dark, elegant panel design that clearly bel
 - "All the same functionality" refers to the module's user-facing synthesis capabilities (exciter/resonator/modulation/space, note/pressure/trigger performance behavior, and its voice architecture); hardware-specific concerns (CV jacks, panel LEDs, calibration routines, firmware bootloader) are replaced by their DAW equivalents (MIDI, on-screen meters, host state) and are out of scope.
 - The module's hidden/easter-egg alternate voice is included as part of feature parity, surfaced as a normal user-selectable option in the plugin.
 - MIDI mapping defaults: velocity → strike intensity, channel pressure/mod wheel → excitation energy (pressure), pitch-bend range = standard ±2 semitones; all user-adjustable.
-- Polyphony follows the module's hardware limit: maximum 4 simultaneous voices, factory default 4, user-adjustable between 1 and 4 (clarified 2026-12-21).
+- Polyhedra extends the monophonic module to four simultaneous voices. Users can select one to four voices, with four as the default.
 - The plugin is an instrument only (no sidechain, no other plugin formats) for this feature; other formats (AU, standalone) are out of scope.
 - The visual design language already established by the publisher's sibling plugins (dark ink palette with mint/coral/violet/gold accent system) is the reference for cohesion; Polyhedra gets its own geometric identity and accent arrangement within it.
 - Factory preset library is created for this feature (the original module has no preset memory); at least 20 presets covering the module's characteristic categories is the working target.
