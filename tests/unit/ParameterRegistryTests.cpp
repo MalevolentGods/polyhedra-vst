@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// T007: frozen registry — 38 entries, order/defaults/ranges match
+// T007: frozen registry — 40 entries, order/defaults/ranges match
 // contracts/parameters.md (data-model.md Parameter.id/range/default).
 #include "TestHarness.h"
 #include "polyhedra/core/EngineParams.h"
@@ -19,8 +19,8 @@ const ParameterInfo& find(int id) {
 
 int main() {
   int failures = 0;
-  failures += polyhedra::test::run("registry is frozen at 38 entries in contract order", [] {
-    REQUIRE(kParameterCount == 38);
+  failures += polyhedra::test::run("registry is frozen at 40 entries in contract order", [] {
+    REQUIRE(kParameterCount == 40);
     for (int i = 0; i < kParameterCount; ++i) REQUIRE(kParameterTable[i].id == i);
   });
   failures += polyhedra::test::run("defaults match the contract table", [] {

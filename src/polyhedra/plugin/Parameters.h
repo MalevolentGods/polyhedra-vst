@@ -8,7 +8,7 @@
 
 namespace polyhedra::plugin {
 
-// Registry order (0..37) == VST3 parameter ids.
+// Registry order (0..39) == VST3 parameter ids.
 Steinberg::Vst::ParamID parameterId(int index);
 const char* parameterTitle(int index);
 bool parameterIsStepped(int index);       // displayed + automated as integers

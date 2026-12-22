@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Frozen parameter registry (38 entries) — contracts/parameters.md is canonical.
+// Append-only parameter registry — contracts/parameters.md is canonical.
 // Registry order == PatchState serialization order; append-only across versions.
 #pragma once
 #include <cstddef>
@@ -53,9 +53,11 @@ enum ParameterId {
   kPressureDepth = 35,
   kModWheelRouting = 36,
   kMpeMode = 37,
+  kFineTune = 38,
+  kPitchFm = 39,
 };
 
-inline constexpr int kParameterCount = 38;
+inline constexpr int kParameterCount = 40;
 inline constexpr int kMaxVoices = 4;
 
 // Frozen registry: contracts/parameters.md table, in serialization order.
@@ -98,6 +100,8 @@ inline constexpr ParameterInfo kParameterTable[kParameterCount] = {
     {35, "Pressure Depth", 0.0f, 1.0f, 0.7f},
     {36, "Mod-Wheel Routing", 0.0f, 2.0f, 0.0f},
     {37, "MPE Mode", 0.0f, 1.0f, 0.0f},
+    {38, "Fine Tune", -2.0f, 2.0f, 0.0f},
+    {39, "Pitch FM", -60.0f, 60.0f, 0.0f},
 };
 
 }  // namespace polyhedra::core

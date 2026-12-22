@@ -8,6 +8,19 @@
 using namespace polyhedra::presets;
 int main() {
   int failures = 0;
+  failures += polyhedra::test::run("legacy 38-control projects retain their values and tuning", [] {
+    PatchState state, loaded;
+    state.name = "Original";
+    state.values[24] = 2;
+    auto bytes = encode(state);
+    bytes.erase(8 + 38 * 4, (polyhedra::core::kParameterCount - 38) * 4);
+    bytes[4] = 38;
+    std::string error;
+    REQUIRE(decode(bytes, loaded, error));
+    REQUIRE(loaded.name == state.name && loaded.values[24] == 2);
+    REQUIRE(polyhedra::core::kParameterCount == 40);
+    for (int i = 38; i < polyhedra::core::kParameterCount; ++i) REQUIRE(loaded.values[i] == 0);
+  });
   failures += polyhedra::test::run("PatchState round-trips bit-exactly", [] {
     PatchState state;
     for (int i = 0; i < polyhedra::core::kParameterCount; ++i) {

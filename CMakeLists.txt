@@ -62,20 +62,30 @@ function(polyhedra_adapter root header original replacement)
   if(adapted STREQUAL source)
     message(FATAL_ERROR "${header} changed, review the host adapter")
   endif()
+  if(header STREQUAL "elements/dsp/ominous_voice.h")
+    # Convert negative FM offsets through signed integers before wrapping.
+    set(source "${adapted}")
+    string(REPLACE "static_cast<uint32_t>(fm * 2147483648.0f)"
+      "static_cast<uint32_t>(static_cast<int64_t>(fm * 2147483648.0f))" adapted "${source}")
+    if(adapted STREQUAL source)
+      message(FATAL_ERROR "Review the FM phase conversion")
+    endif()
+  endif()
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/adapter/${header}"
     CONTENT "${adapted}" @ONLY)
 endfunction()
 
 polyhedra_adapter("${POLYHEDRA_STMLIB_DIR}" stmlib/utils/random.h
   "static uint32_t rng_state_;" "static inline thread_local uint32_t rng_state_ = 0x21;")
-# Negative FM phase offsets must truncate to signed integers before the
-# defined modulo-2^32 conversion. Direct float-to-unsigned conversion is UB.
-polyhedra_adapter("${POLYHEDRA_ELEMENTS_DIR}" elements/dsp/ominous_voice.h
-  "static_cast<uint32_t>(fm * 2147483648.0f)"
-  "static_cast<uint32_t>(static_cast<int64_t>(fm * 2147483648.0f))")
-
-set_source_files_properties("${ELEMENTS_DIR}/dsp/ominous_voice.cc"
-  PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/adapter/elements/dsp/ominous_voice.h")
+# Re-arm the firmware gate detector on steals without consuming a dummy
+# sample, advancing the noise sequence or resetting the ringing resonator.
+foreach(voice IN ITEMS voice ominous_voice)
+  polyhedra_adapter("${POLYHEDRA_ELEMENTS_DIR}" "elements/dsp/${voice}.h"
+    "  inline uint8_t GetGateFlags(bool gate_in) {"
+    " public:\n  void Retrigger() { previous_gate_ = false; }\n private:\n  inline uint8_t GetGateFlags(bool gate_in) {")
+  set_source_files_properties("${ELEMENTS_DIR}/dsp/${voice}.cc"
+    PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/adapter/elements/dsp/${voice}.h")
+endforeach()
 add_library(elements_pristine STATIC ${ELEMENTS_DSP_SOURCES} ${ELEMENTS_RESOURCES_SOURCES} ${STMLIB_SOURCES})
 target_include_directories(elements_pristine PUBLIC
   "${CMAKE_CURRENT_BINARY_DIR}/adapter"
@@ -88,6 +98,7 @@ target_compile_definitions(elements_pristine PUBLIC TEST=1)
 # state codec, portable presets, banks, platform paths.
 add_library(polyhedra_core STATIC
   src/polyhedra/core/Engine.cpp
+  src/polyhedra/core/AdapterSampleRate.cpp
   src/polyhedra/core/VoiceRouter.cpp
   src/polyhedra/core/Meter.cpp
   src/polyhedra/presets/StateCodec.cpp

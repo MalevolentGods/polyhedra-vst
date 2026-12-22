@@ -26,14 +26,19 @@ void VoiceRouter::configure(int polyphony, MpeMode mpe, float bendRange,
   if (mpe == MpeMode::Off && perNote_) {
     perNote_ = mpeDetected_ = false;
     for (auto& voice : voices_) {
-      voice.pressure = sharedPressure_;
+      voice.pressure = sharedPressure_ * pressureDepth;
       voice.bendOffset = sharedBend_;
     }
   }
   mpe_ = mpe;
   bendRange_ = bendRange;
   velocityDepth_ = velocityDepth;
-  pressureDepth_ = pressureDepth;
+  if (pressureDepth_ != pressureDepth) {
+    pressureDepth_ = pressureDepth;
+    for (auto& voice : voices_) {
+      if (voice.occupied) voice.pressure = pressureFor(voice.channel);
+    }
+  }
   modWheelRouting_ = modWheelRouting;
   for (int i = polyphony_; i < kMaxVoices; ++i) voices_[i] = VoiceState{};
 }
@@ -83,7 +88,9 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
         perNote_ = true;
         mpeDetected_ = true;
         // Initialize per-note pressure from the shared value (glitch-free).
-        for (int w = 0; w < polyphony_; ++w) voices_[w].pressure = sharedPressure_;
+        for (int w = 0; w < polyphony_; ++w) {
+          if (voices_[w].occupied) channelPressure_[voices_[w].channel] = sharedPressure_;
+        }
         break;
       }
     }
@@ -94,6 +101,7 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
     // pitch without re-triggering the envelope (module gate semantics).
     removeHeld(channel, note);
     monoNotes_[heldCount_++] = {channel, note, velocityGain(velocity, velocityDepth_)};
+    if (!voices_[0].gate) voices_[0].attack = true;
     voices_[0].note = static_cast<float>(note);
     voices_[0].gate = true;
     voices_[0].occupied = true;
@@ -106,18 +114,8 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
     return;
   }
   const int slot = findVoice(channel, note);
-  if (slot >= 0) {  // same-pitch retrigger: reuse the voice, no steal
-    voices_[slot].channel = channel;
-    applyExpression(voices_[slot]);
-    voices_[slot].note = static_cast<float>(note);
-    voices_[slot].gate = true;
-    voices_[slot].released = false;
-    voices_[slot].active = true;
-    voices_[slot].velocityGain = velocityGain(velocity, velocityDepth_);
-    voices_[slot].age = ++clock_;
-    return;
-  }
-  const int target = allocateVoice(channel, note);
+  const int target = slot >= 0 ? slot : allocateVoice(channel, note);
+  voices_[target].attack = true;
   voices_[target].channel = channel;
   voices_[target].note = static_cast<float>(note);
   applyExpression(voices_[target]);
@@ -160,11 +158,15 @@ void VoiceRouter::noteOff(int channel, int note) {
 
 void VoiceRouter::applyExpression(VoiceState& voice) {
   voice.bendOffset = perNote_ ? channelBend_[voice.channel] : sharedBend_;
-  voice.pressure = perNote_ ? channelPressure_[voice.channel] : sharedPressure_;
+  voice.pressure = pressureFor(voice.channel);
+}
+
+float VoiceRouter::pressureFor(int channel) const {
+  return (perNote_ ? channelPressure_[channel] : sharedPressure_) * pressureDepth_;
 }
 
 void VoiceRouter::pressure(int channel, float value) {
-  channelPressure_[channel] = value * pressureDepth_;
+  channelPressure_[channel] = value;
   if (perNote_) {
     for (int v = 0; v < polyphony_; ++v) {
       if (voices_[v].occupied && voices_[v].channel == channel) {
@@ -172,8 +174,8 @@ void VoiceRouter::pressure(int channel, float value) {
       }
     }
   } else {
-    sharedPressure_ = value * pressureDepth_;
-    for (int v = 0; v < polyphony_; ++v) voices_[v].pressure = sharedPressure_;
+    sharedPressure_ = value;
+    for (int v = 0; v < polyphony_; ++v) voices_[v].pressure = value * pressureDepth_;
   }
 }
 
@@ -197,16 +199,8 @@ float VoiceRouter::strengthFor(int index) const {
   if (modWheelRouting_ == 0 || modWheelRouting_ == 2) {
     pressureEff = std::clamp(pressureEff + modWheel_ * pressureDepth_, 0.0f, 1.0f);
   }
-  // Module rest strength: the reference renders (and the calibrated hardware
-  // pressure path) rest at strength 0.8; velocity accents above it — the
-  // module has no velocity concept, so a note-on at the reference velocity
-  // (0.8) continues at the rest accent, softer/harder velocities scale
-  // around it. Idle voices use the rest value so the free-running exciter
-  // feed matches the module exactly.
-  const float rest = 0.8f * (1.0f - kPressureAtten * pressureEff);
-  const float boost = std::clamp(state.velocityGain * 1.25f, 0.0f, 1.25f);
-  const float strength = state.active ? rest * boost : rest;
-  return std::clamp(strength, 0.0f, 1.0f);
+  if (!state.active) return 0.0f;
+  return state.velocityGain * (1.0f - kPressureAtten * pressureEff);
 }
 
 int VoiceRouter::findVoice(int channel, int note) const {

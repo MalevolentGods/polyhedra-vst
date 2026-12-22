@@ -126,8 +126,8 @@ tresult PLUGIN_API Vst3Processor::process(ProcessData& data) {
     engine_->render(nullptr, 0, stereo, count);
     if (channels) {
       for (int i = 0; i < count; ++i) {
-        if (channels[0]) channels[0][frame + i] = stereo[2 * i];
-        if (channels[1]) channels[1][frame + i] = stereo[2 * i + 1];
+        if (channels[0]) channels[0][frame + i] = core::Engine::outputSample(stereo[2 * i]);
+        if (channels[1]) channels[1][frame + i] = core::Engine::outputSample(stereo[2 * i + 1]);
       }
     }
     frame += count;
@@ -162,9 +162,13 @@ tresult PLUGIN_API Vst3Processor::setState(IBStream* state) {
   return kResultOk;
 }
 
+uint32 PLUGIN_API Vst3Processor::getLatencySamples() {
+  return engine_ ? uint32(engine_->latencySamples()) : 0;
+}
+
 uint32 PLUGIN_API Vst3Processor::getTailSamples() {
-  // Reverb tail: ~1.6 s at the current rate (space-dependent).
-  return uint32(sampleRate_ * 1.6);
+  // Space can enter freeze under automation even during an existing tail.
+  return kInfiniteTail;
 }
 
 tresult PLUGIN_API Vst3Processor::notify(IMessage* message) {

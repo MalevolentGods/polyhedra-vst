@@ -43,19 +43,22 @@ int main() {
     engine.render(nullptr, 0, out.data(), 512);
     REQUIRE(peakOf(out) > 0.01f);
 
-    // Sample-rate + buffer change: engine re-init semantics exercised via a
-    // fresh Engine configured like the shell's setupProcessing+setActive.
-    Engine reinitialized(EngineConfig{96000.0, 128, 4, 0});
-    reinitialized.setParameter(kResonatorDamping, 0.2f);
+    engine.setSampleRate(96000);
     std::vector<float> out96(2 * 128);
-    reinitialized.render(events.data(), int(events.size()), out96.data(), 128);
+    engine.render(nullptr, 0, out96.data(), 128);
+    REQUIRE(engine.meter().voiceActive[0]);
+    REQUIRE(engine.parameter(kResonatorDamping) == 0.2f);
     REQUIRE(peakOf(out96) > 0.01f);
   });
 
   failures += polyhedra::test::run("unload with held notes leaves no stuck voices", [] {
     Engine engine(EngineConfig{48000.0, 512, 4, 0});
-    engine.render(heldNote(60).data(), 1, nullptr, 0);
-    engine.noteResets();  // shell unload path (setActive(false))
+    std::vector<float> out(512);
+    engine.render(heldNote(60).data(), 1, out.data(), 256);
+    REQUIRE(engine.meter().voiceActive[0]);
+    engine.noteResets();
+    engine.render(nullptr, 0, out.data(), 256);
+    REQUIRE(peakOf(out) == 0);
     const MeterSnapshot snapshot = engine.meter();
     REQUIRE(snapshot.voiceActive[0] == false);
   });
@@ -65,11 +68,12 @@ int main() {
     // the engine ingests them at the first render and stays healthy.
     Engine engine(EngineConfig{48000.0, 512, 4, 0});
     std::vector<float> out(2 * 256);
-    engine.render(heldNote(60).data(), 1, out.data(), 256);
+    engine.dispatch(heldNote(60).front());
+    engine.render(nullptr, 0, out.data(), 256);
     REQUIRE(peakOf(out) > 0.01f);
     engine.panic();  // editor panic / transport reset
     engine.render(nullptr, 0, out.data(), 256);
-    REQUIRE(peakOf(out) < 0.2f);  // tail cleared; idle feed matches the module
+    REQUIRE(peakOf(out) == 0);
   });
 
   failures += polyhedra::test::run("zero exciter levels silence the output", [] {

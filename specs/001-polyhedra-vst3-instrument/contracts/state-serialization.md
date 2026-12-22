@@ -19,13 +19,15 @@ offset  size  field
 
 ```text
 4       u32    patchVersion   (= 1; equals bodyVersion)
-4       u32    parameterCount (= 38)
-38*4    f32 LE values[38]     registry order (contracts/parameters.md)
+4       u32    parameterCount (40, or 38 for older saves)
+count*4 f32 LE values[count]     registry order (contracts/parameters.md)
 ...     metadata block (name/category/author/notes as length-prefixed UTF-8;
         absent/empty for anonymous host state)
 4       u32    uiBlockSize; uiBlock bytes (editor size, last preset name —
         best-effort, non-sonic; unknown uiBlock → skip, never fail)
 ```
+
+A legacy 38-value body receives zero Fine Tune and Pitch FM offsets. The writer emits 40 values. Earlier plugin versions reject that count.
 
 Floats are IEEE-754 binary32; restore is bit-exact — no quantization, no text formatting (SC-003/SC-006, data-model invariant 1).
 

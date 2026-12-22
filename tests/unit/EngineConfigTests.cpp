@@ -13,7 +13,7 @@ using namespace polyhedra::core;
 int main() {
   int failures = 0;
   failures += polyhedra::test::run("parameterCount matches the frozen registry", [] {
-    REQUIRE(Engine::parameterCount() == 38);
+    REQUIRE(Engine::parameterCount() == 40);
     REQUIRE(Engine::parameterInfo() != nullptr);
     REQUIRE(Engine::parameterInfo()[0].id == 0);
     REQUIRE(Engine::parameterInfo()[37].id == 37);
@@ -62,9 +62,7 @@ int main() {
     engine.render(nullptr, 0, out.data(), 512);
     float peakAfter = 0.0f;
     for (float sample : out) peakAfter = std::max(peakAfter, std::fabs(sample));
-    // Panic clears the resonator tail (the note's contribution). The idle
-    // exciter feed at default settings matches the module's idle floor.
-    REQUIRE(peakAfter < peak / 2.0f);  // the sounding note is gone
+    REQUIRE(peakAfter == 0);
   });
   failures += polyhedra::test::run("non-finite controls leave the last good patch intact", [] {
     Engine engine({});

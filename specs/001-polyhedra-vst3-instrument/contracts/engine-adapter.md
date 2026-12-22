@@ -15,9 +15,9 @@ enum class MpeMode         { Auto, Off };
 struct ParameterInfo { int id; const char* name; float min, max, def; };
 
 struct EngineConfig {
-  double sampleRate;          // 44100..192000 (FR-007)
-  int    maxBlockSize;        // host block; engine dispatches in <=24-sample sub-blocks
-  int    polyphony;           // 1..4 (FR-006); resonator resolution capped at 16 when >1 (R4)
+  double sampleRate;          // 32000..192000 (FR-007)
+  int    maxBlockSize;        // host block size, independent of the native 16-frame tick
+  int    polyphony;           // 1..4 (FR-006); full resonator resolution per voice
   EngineMode mode;            // Normal | Alternate (R5)
 };
 
@@ -41,19 +41,21 @@ struct MeterSnapshot {        // data-model.md; copy-able, POD
 ```cpp
 class Engine {
 public:
-  static const ParameterInfo* parameterInfo();   // 38 entries, registry order = PatchState order
+  static const ParameterInfo* parameterInfo();   // 40 entries, registry order = PatchState order
   static constexpr int parameterCount();
 
   explicit Engine(const EngineConfig&);          // allocates voice/reverb buffers here (R10);
-                                                 // reverb buffer sized ~ sampleRate/48000 (R3)
+                                                 // 32768-word reverb buffer (R3)
   ~Engine();
 
-  void setParameter(int id, float nativeValue);  // ingest-time SR scaling applied (R3)
+  void setParameter(int id, float nativeValue);  // native parameter units
   float parameter(int id) const;
 
   void render(const VoiceEvent* events, int eventCount,
               float* stereoOut, int frames);     // real-time safe: no alloc/lock/IO (R10)
 
+  int latencySamples() const;
+  static float outputSample(float sample);       // float codec stage for the VST3
   MeterSnapshot meter() const;                   // lock-free snapshot (FR-014)
 
   void panic();                                  // immediate silence of all voices (FR-015)
@@ -63,13 +65,13 @@ public:
 
 ## Behavioral rules
 
-1. **Parity**: at `sampleRate == 48000` and identical parameter/event streams, `render` output matches a pristine `elements::Part` render bit-exactly (≤1 LSB float) — enforced by `tests/reference/` (R7). This is the FR-020/SC-007 contract.
-2. **Rate scaling**: all normalized-frequency quantities (pitch, LFO, envelope rates) are multiplied by `48000/sampleRate` at ingest; the reverb network is dimensioned for the active rate (R3). Pitch accuracy ≤1 cent across the rate sweep (FR-007).
-3. **Polyphony**: ≤4 voices; stealing per data-model.md; mode cap 16 resonator modes when polyphony > 1 (R4, upstream scheme).
-4. **Determinism**: identical input sequences + seeds produce identical output on both platforms (SC-006 parity); seeded randomness only (`Part::Seed`).
+1. At 32 kHz the seeded mono fixture compares left and right samples before the output gain against Elements Part. It covers all three resonators and Alternate with matched gate and strength streams.
+2. Synthesis always advances in 16-frame blocks at 32 kHz. Higher host rates use a 64-tap polyphase output interpolator with 32 native samples of group delay. Host buffer splits and repeated automation leave the DSP clock unchanged. The 32 kHz path bypasses interpolation and has zero latency.
+3. Polyhedra extends the module's single voice to four independent voices with one reverb. The firmware requests 52 modes per modal voice. Unplayed slots contribute no sound. Alternate uses zero strength on release and fades the direct oscillator feed.
+4. **Determinism**: identical input sequences + seeds produce identical output on both platforms (SC-006 parity); instance-local noise sequence.
 5. **Failure**: invalid `EngineConfig` (SR out of range, polyphony out of 1..4) → clamp to nearest legal value and flag via meter error flag; never throw in `render` (constitution IV).
 6. **Threading**: `setParameter`, `render`, `meter`, `panic` are callable from the audio thread without allocation; preset/state application happens via the shell off-thread, publishing a new PatchState atomically.
 
 ## Non-goals
 
-The core never touches: MIDI parsing (shell), host parameters (shell), files (presets module), GUI (ui module). Pristine sources under `third_party/` are compiled unmodified.
+The core never touches: MIDI parsing (shell), host parameters (shell), files (presets module), GUI (ui module). The vendor tree stays pristine. CMake generates header adapters for thread-local noise, signed FM phase conversion and gate re-arming.

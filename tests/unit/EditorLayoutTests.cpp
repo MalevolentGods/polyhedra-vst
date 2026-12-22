@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // T048: editor resize bounds are pinned and the section layout covers all
-// 38 parameters at every supported size (SC-008, FR-018).
+// 40 parameters at every supported size (SC-008, FR-018).
 #include "TestHarness.h"
 #include <array>
 #include "polyhedra/core/EngineParams.h"
@@ -20,7 +20,7 @@ int main() {
       }
     }
   });
-  failures += polyhedra::test::run("all 38 parameters have display names for the panel", [] {
+  failures += polyhedra::test::run("all 40 parameters have display names for the panel", [] {
     for (int i = 0; i < kParameterCount; ++i) {
       REQUIRE(kParameterTable[i].name != nullptr);
       REQUIRE(kParameterTable[i].name[0] != 0);

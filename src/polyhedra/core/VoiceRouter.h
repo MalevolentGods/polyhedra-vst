@@ -30,6 +30,7 @@ struct VoiceState {
   float velocityGain{0.0f};   // note-on accent after Velocity Depth (F1: unity at 0.8)
   float pressure{0.0f};       // effective pressure after Pressure Depth (0..1)
   bool gate{false};
+  bool attack{false};  // latched until the next firmware tick, even for short gates
   bool occupied{false};
   bool released{false};       // note-off received, tail ringing
   std::uint32_t age{0};       // allocation order stamp for stealing
@@ -45,12 +46,13 @@ class VoiceRouter {
   void process(const VoiceEvent* events, int count);
 
   const VoiceState& voice(int index) const { return voices_[index]; }
-  // Final excitation accent for a voice (data-model.md Voice; F1 contract):
-  // the module's strength is (1 - pressure) at rest; MIDI velocity scales it
-  // multiplicatively for the sounding voice. Idle (never-triggered) voices
-  // use the module's rest strength (0.8 velocity-equivalent) so the
-  // free-running exciter feed matches the hardware exactly.
+  // Velocity and expression set excitation strength for sounding voices.
   float strengthFor(int index) const;
+  bool consumeAttack(int index) {
+    const bool attack = voices_[index].attack;
+    voices_[index].attack = false;
+    return attack;
+  }
   int polyphony() const { return polyphony_; }
   bool perNote() const { return perNote_; }
   bool mpeDetected() const { return mpeDetected_; }
@@ -63,6 +65,7 @@ class VoiceRouter {
   void noteOn(int channel, int note, float velocity);
   void noteOff(int channel, int note);
   void pressure(int channel, float value);
+  float pressureFor(int channel) const;
   void bend(int channel, float semitones);
   int allocateVoice(int channel, int note);
   int findVoice(int channel, int note) const;

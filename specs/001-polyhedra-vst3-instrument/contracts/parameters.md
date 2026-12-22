@@ -2,7 +2,7 @@
 
 **Scope**: The complete, canonical set of host-automatable parameters (FR-005, SC-002). Registry order defines `PatchState` layout and is **frozen** for v1 (append-only in later versions, per state-serialization contract). Elements patch fields use native 0–1 patch space; "Depth" parameters are bipolar −1…+1 and mirror the hardware panel's attenuverters (they scale how strongly per-note pressure/modulation gestures modulate their target control — FR-004, research R6).
 
-Registry ids 0–37 (38 parameters), grouped by editor section (FR-017):
+Registry ids 0–39 (40 parameters), grouped by editor section (FR-017):
 
 ## Exciter (ids 0–14)
 
@@ -24,7 +24,7 @@ Registry ids 0–37 (38 parameters), grouped by editor section (FR-017):
 | 13 | Strike Timbre Depth | continuous | −1…+1 | 0 | attenuverter → id 12 |
 | 14 | Signature | continuous | 0–1 | 0.5 | `exciter_signature` (hidden on hardware panel) |
 
-## Resonator (ids 15–24)
+## Resonator (ids 15–24 and 38–39)
 
 | Id | Name | Kind | Range | Default | Maps to |
 |----|------|------|-------|---------|---------|
@@ -38,12 +38,14 @@ Registry ids 0–37 (38 parameters), grouped by editor section (FR-017):
 | 22 | Position Depth | continuous | −1…+1 | 0 | attenuverter → id 21 |
 | 23 | Resonator Model | stepped | 0–2 | 0 (Modal) | `RESONATOR_MODEL_*`: Modal / String / Strings |
 | 24 | Coarse Transposition | stepped | −24…+24 st | 0 | module `POT_RESONATOR_COARSE` (integer) |
+| 38 | Fine Tune | continuous | −2…+2 st | 0 | pitch offset |
+| 39 | Pitch FM | continuous | −60…+60 st | 0 | signed pitch offset at full CC 1 |
 
 ## Modulation (ids 25–26)
 
 | Id | Name | Kind | Range | Default | Maps to |
 |----|------|------|-------|---------|---------|
-| 25 | Modulation Speed | continuous | 0–1 | 0.5 | `resonator_modulation_frequency` (rate-scaled at ingest, R3) |
+| 25 | Modulation Speed | continuous | 0–1 | 0.5 | `resonator_modulation_frequency` (32 kHz, R3) |
 | 26 | Modulation Strength | continuous | 0–1 | 0.0 | `resonator_modulation_offset` |
 
 ## Space (ids 27–30)
@@ -59,7 +61,7 @@ Registry ids 0–37 (38 parameters), grouped by editor section (FR-017):
 
 | Id | Name | Kind | Range | Default | Maps to |
 |----|------|------|-------|---------|---------|
-| 31 | Polyphony | stepped | 1–4 | 4 | FR-006; >1 caps resonator modes at 16 (R4) |
+| 31 | Polyphony | stepped | 1–4 | 4 | FR-006, independent full-resolution voices (R4) |
 | 32 | Engine Mode | stepped | 0–1 | 0 (Normal) | Normal / Alternate (`Part::set_easter_egg`, R5) |
 | 33 | Pitch Bend Range | stepped | 0–24 st | 2 | FR-013 |
 | 34 | Velocity Depth | continuous | 0–1 | 0.8 | velocity → strike intensity (FR-004) |
@@ -75,16 +77,16 @@ Sourced from `elements/cv_scaler.cc` BIND macro (`value = clamp(pot + attenuvert
 
 **Smoothing parity**: hardware panel smoothing (one-pole lp coefficient in BIND) — none (1.0): ids 2, 7, 12, 17, 19; 0.05: ids 5, 10, 15; 0.01 (heavy): ids 21, 27. The plugin's per-parameter smoothing MUST mirror these coefficients for parity of feel (position and space glide noticeably on hardware).
 
-**Modulation section**: id 25 Modulation Speed `v` → `patch.resonator_modulation_frequency = (0.4 + 0.8·v) / kSampleRate`, rate-scaled ×48000/sr at ingest (research R3); id 26 Modulation Strength `v` → `patch.resonator_modulation_offset = 0.05 + 0.1·v` (pristine part.cc:91–95).
+**Modulation section**: id 25 Modulation Speed `v` → `patch.resonator_modulation_frequency = (0.4 + 0.8·v) / kSampleRate` at the fixed 32 kHz rate; id 26 Modulation Strength `v` → `patch.resonator_modulation_offset = 0.05 + 0.1·v` (pristine part.cc:91–95).
 
-**⚠️ Defaults parity (open decision — resolve before T012 fixtures)**: the Default column reflects characteristic-sound choices, not yet source-derived values. SC-002 requires the default patch to reproduce the module's default sonic behavior. Two candidates: (a) **panel-at-noon** — every 0–1 parameter defaults to 0.5, Space 0.5 (the hardware panel centered); (b) pristine `Part::Init` values (part.cc:53–54 correspond to Speed 0.125 / Strength 0.5). Pin one canonically before generating reference fixtures; recommended: panel-at-noon for user predictability, with the reference test asserting equivalence to the module's centered-panel render.
+The initial patch uses the registry defaults. A new voice starts with the current panel values. After playback begins, the adapter smooths panel changes at 2 kHz with coefficient 0.01 before applying the additional BIND smoothing above.
 
 ## Rules
 
-1. **Ordering**: registry order is serialization order (`PatchState.values[38]`); never reorder within a schema version; new parameters append only.
-2. **Total**: `Engine::parameterCount() == 38`; PatchState carries 38 values.
+1. **Ordering**: registry order is serialization order (`PatchState.values[40]`); never reorder within a schema version; new parameters append only.
+2. **Total**: `Engine::parameterCount() == 40`. Legacy 38-value states load with zero offsets.
 3. **Defaults**: factory default PatchState = the "Default" column; must reproduce the module's default sonic behavior (SC-002) — captured by the reference test at default settings.
-4. **Automation**: all 38 automatable; stepped parameters quantize on display and on automation write (FR-005/FR-019).
+4. **Automation**: all 40 automatable; stepped parameters quantize on display and on automation write (FR-005/FR-019).
 5. **Naming**: display names above are canonical (UI + host); no synonyms elsewhere in the codebase.
 6. **Panic / metering**: actions and telemetry, not parameters (FR-014/FR-015; data-model.md MeterSnapshot).
 7. **Unknown ids** in automation or state: ignored, counted, surfaced in the corruption notice (FR-012).

@@ -25,12 +25,9 @@ constexpr float kCap995 = 0.995f;
 // Adapter mapping reaches for expression gestures (Depth semantics).
 constexpr float kTimbreGesture = 0.4f;
 
-inline float clampInfo(float value, const ParameterInfo& info) {
-  return std::clamp(value, info.min, info.max);
-}
-
-inline int stepped(float value, float max) {
-  return std::clamp(static_cast<int>(value + 0.5f), 0, static_cast<int>(max));
+float slew(float from, float to, float coefficient) {
+  const float next = from + coefficient * (to - from);
+  return next == from ? to : next;
 }
 
 // Stepped parameters quantize on ingest (display + automation parity).
@@ -50,69 +47,57 @@ bool isStepped(int id) {
 // pristine Init() routines rely on that for a few members (notably the tube
 // delay pointer, which Voice::Init never touches). Zeroed aligned storage +
 // manual Init() reproduces the module's construction semantics exactly.
+struct Slot {
+  Voice voice;
+  OminousVoice alternate;
+  Patch patch{};
+  bool started{};
+  float rawGain{};
+
+  void init() {
+    voice.Init();
+    alternate.Init();
+  }
+};
+
 struct Firmware {
   Reverb reverb;
-  Voice voices[kMaxVoices];
-  OminousVoice ominous[kMaxVoices];
+  Slot slots[kMaxVoices];
 };
 
 struct Engine::Impl {
-  explicit Impl(const EngineConfig& rawConfig) {
-    // Contract rule 5: clamp invalid configuration, flag the error.
-    sampleRate = rawConfig.sampleRate;
-    // 32000 (the module's native rate) through 192000 are legal; the parity
-    // reference renders at 32000 with ratio 1.
-    if (!(sampleRate >= 32000.0 && sampleRate <= 192000.0)) {
-      sampleRate = sampleRate < 32000.0 ? 32000.0 : 192000.0;
-      error = true;
-    }
-    maxBlockSize = rawConfig.maxBlockSize < 1 ? kEngineBlockSize : rawConfig.maxBlockSize;
-    polyphony = std::clamp(rawConfig.polyphony, 1, kMaxVoices);
-    engineMode = std::clamp(rawConfig.engineMode, 0, 1);
-    if (rawConfig.polyphony != polyphony || rawConfig.engineMode != engineMode) error = true;
-
-    alternatePitch = float(12.0 * std::log2(rateRatio(sampleRate)));
-    reverbBuffer.resize(reverbBufferSize(sampleRate));
+  explicit Impl(const EngineConfig& config) : reverbBuffer(32768) {
+    const bool validRate = config.sampleRate >= kReferenceRate && config.sampleRate <= 192000;
+    output.setRate(validRate ? config.sampleRate :
+                   (config.sampleRate < kReferenceRate ? kReferenceRate : 192000));
+    const int polyphony = std::clamp(config.polyphony, 1, kMaxVoices);
+    const int mode = std::clamp(config.engineMode, 0, 1);
+    error = !validRate || config.polyphony != polyphony || config.engineMode != mode;
+    for (const auto& info : kParameterTable) values[info.id] = info.def;
+    values[kPolyphony] = float(polyphony);
+    values[kEngineMode] = float(mode);
+    configureRouter();
     initFirmware();
+  }
 
-    // Registry defaults overlay the pristine-style patch mirror (see the
-    // defaults-parity note in contracts/parameters.md).
-    patch.exciter_envelope_shape = 0.5f;
-    patch.exciter_bow_level = 0.8f;
-    patch.exciter_bow_timbre = 0.5f;
-    patch.exciter_blow_level = 0.0f;
-    patch.exciter_blow_meta = 0.2f;
-    patch.exciter_blow_timbre = 0.3f;
-    patch.exciter_strike_level = 0.8f;
-    patch.exciter_strike_meta = 0.2f;
-    patch.exciter_strike_timbre = 0.5f;
-    patch.exciter_signature = 0.5f;
-    patch.resonator_geometry = 0.35f;
-    patch.resonator_brightness = 0.5f;
-    patch.resonator_damping = 0.6f;
-    patch.resonator_position = 0.3f;
-    patch.resonator_modulation_frequency = 0.5f / static_cast<float>(sampleRate);
-    patch.resonator_modulation_offset = 0.05f;
-    patch.reverb_diffusion = 0.65f;
-    patch.reverb_lp = 0.5f;
-    patch.space = 0.5f;
-
-    for (int i = 0; i < kParameterCount; ++i) values[i] = kParameterTable[i].def;
-    values[kPolyphony] = static_cast<float>(polyphony);
-    values[kEngineMode] = static_cast<float>(engineMode);
-    router.configure(polyphony, MpeMode::Auto,
-                     kParameterTable[kPitchBendRange].def,
-                     kParameterTable[kVelocityDepth].def,
-                     kParameterTable[kPressureDepth].def,
-                     static_cast<int>(kParameterTable[kModWheelRouting].def));
+  void configureRouter() {
+    router.configure(int(values[kPolyphony]), values[kMpeMode] ? MpeMode::Off : MpeMode::Auto,
+                     values[kPitchBendRange], values[kVelocityDepth], values[kPressureDepth],
+                     int(values[kModWheelRouting]));
   }
 
   void initFirmware() {
     dsp.reverb.Init(reverbBuffer.data());
-    for (int v = 0; v < kMaxVoices; ++v) {
-      dsp.voices[v].Init();
-      dsp.ominous[v].Init();
-    }
+    for (auto& slot : dsp.slots) slot.init();
+  }
+
+  void resetSlot(int v) {
+    auto* slot = &dsp.slots[v];
+    if (!slot->started) return;
+    slot->~Slot();
+    std::memset(static_cast<void*>(slot), 0, sizeof(Slot));
+    ::new (slot) Slot;
+    slot->init();
   }
 
   void resetFirmware() {
@@ -124,24 +109,29 @@ struct Engine::Impl {
     initFirmware();
     resonatorLevel = 0;
     noiseSeed = 1;
-    stmlib::Random::Seed(noiseSeed);
+    output.reset();
+    running = false;
+    exciterLevel = 0;
   }
 
-  double sampleRate{48000.0};
-  float alternatePitch{};
-  int maxBlockSize{512};
-  int polyphony{4};
-  int engineMode{0};
-  bool error{false};
-  bool panic{false};
-  bool muted{false};
+  void renderBlock();
+  void updatePatch(Slot& slot, float gesture);
+  void publishMeter();
+
+  StereoOutput output;
+  bool running{};
+  bool error{};
+  bool panic{};
+  float exciterLevel{};
+  float space{};
+  float fm{};
+  float panel[kParameterCount]{};
 
   std::vector<uint16_t> reverbBuffer;
   alignas(Firmware) unsigned char storage[sizeof(Firmware)]{};
   Firmware& dsp = *::new (storage) Firmware;
   ~Impl() { dsp.~Firmware(); }
   uint32_t noiseSeed{1};
-  Patch patch{};  // render-time mirror (SR-scaled modulation + gestures applied)
   VoiceRouter router;
   Meter meter;
 
@@ -166,41 +156,16 @@ void Engine::setParameter(int id, float nativeValue) {
   Impl& engine = *impl_;
   if (id < 0 || id >= kParameterCount || !std::isfinite(nativeValue)) return;
   const ParameterInfo& info = kParameterTable[id];
-  float value = clampInfo(nativeValue, info);
-  if (isStepped(id)) value = std::round(value);  // step grid (1.0 wide)
+  float value = std::clamp(nativeValue, info.min, info.max);
+  if (isStepped(id)) value = std::round(value);
+  if (engine.values[id] == value) return;
   engine.values[id] = value;
-  Patch& patch = engine.patch;
-  auto reconfigureRouter = [&engine]() {
-    engine.router.configure(
-        std::clamp(stepped(engine.values[kPolyphony], 4.0f), 1, kMaxVoices),
-        engine.values[kMpeMode] < 0.5f ? MpeMode::Auto : MpeMode::Off,
-        engine.values[kPitchBendRange], engine.values[kVelocityDepth],
-        engine.values[kPressureDepth], stepped(engine.values[kModWheelRouting], 2.0f));
-  };
-  switch (id) {
-    case kExciterEnvelopeShape: patch.exciter_envelope_shape = value; break;
-    case kBowLevel: patch.exciter_bow_level = value; break;
-    case kBowTimbre: patch.exciter_bow_timbre = std::clamp(value, 0.0f, kCap9995); break;
-    case kBlowLevel: patch.exciter_blow_level = value; break;
-    case kBlowMeta: patch.exciter_blow_meta = std::clamp(value, 0.0f, kCap9995); break;
-    case kBlowTimbre: patch.exciter_blow_timbre = std::clamp(value, 0.0f, kCap9995); break;
-    case kStrikeLevel: patch.exciter_strike_level = value; break;
-    case kStrikeMeta: patch.exciter_strike_meta = std::clamp(value, 0.0f, kCap9995); break;
-    case kStrikeTimbre: patch.exciter_strike_timbre = std::clamp(value, 0.0f, kCap995); break;
-    case kSignature: patch.exciter_signature = value; break;
-    case kResonatorGeometry: patch.resonator_geometry = std::clamp(value, 0.0f, kCap9995); break;
-    case kResonatorBrightness: patch.resonator_brightness = std::clamp(value, 0.0f, kCap9995); break;
-    case kResonatorDamping: patch.resonator_damping = std::clamp(value, 0.0f, kCap9995); break;
-    case kResonatorPosition: patch.resonator_position = std::clamp(value, 0.0f, kCap9995); break;
-    case kReverbDiffusion: patch.reverb_diffusion = value; break;
-    case kReverbLowPass: patch.reverb_lp = value; break;
-    case kPolyphony: reconfigureRouter(); break;
-    case kEngineMode: engine.engineMode = stepped(value, 1.0f); break;
-    case kPitchBendRange: case kVelocityDepth: case kPressureDepth:
-    case kModWheelRouting: case kMpeMode: reconfigureRouter(); break;
-    // Applied at render time: model, coarse, modulation speed/strength, depths.
-    default: break;
+  if (id == kPolyphony || id == kEngineMode) {
+    // Retired slots must not resume an old oscillator or gate on re-entry.
+    for (int v = id == kPolyphony ? int(value) : 0; v < kMaxVoices; ++v)
+      engine.resetSlot(v);
   }
+  if (id >= kPolyphony && id <= kMpeMode) engine.configureRouter();
 }
 
 float Engine::parameter(int id) const {
@@ -212,11 +177,14 @@ MeterSnapshot Engine::meter() const { return impl_->meter.latest(); }
 
 bool Engine::errorFlag() const { return impl_->error; }
 
+int Engine::latencySamples() const { return impl_->output.latencySamples(); }
+
+float Engine::outputSample(float sample) {
+  return stmlib::SoftClip(0.5f * sample);
+}
+
 void Engine::setSampleRate(double sampleRate) {
-  if (sampleRate >= 32000.0 && sampleRate <= 192000.0) {
-    impl_->sampleRate = sampleRate;
-    impl_->alternatePitch = float(12.0 * std::log2(rateRatio(sampleRate)));
-  }
+  if (sampleRate >= kReferenceRate && sampleRate <= 192000) impl_->output.setRate(sampleRate);
 }
 
 void Engine::dispatch(const VoiceEvent& event) {
@@ -224,194 +192,174 @@ void Engine::dispatch(const VoiceEvent& event) {
 }
 
 void Engine::panic() {
-  // FR-015: immediate silence of all voices. The panic sub-block resets the
-  // engine state; afterwards the engine stays muted (all voice accents held
-  // at zero) until the next note-on — the module's free-running exciters
-  // would otherwise re-excite the resonator at the idle floor.
   impl_->panic = true;
-  impl_->muted = true;
   impl_->router.noteResets();
 }
 
-void Engine::noteResets() { impl_->router.noteResets(); }
+void Engine::noteResets() { panic(); }
+
+void Engine::Impl::updatePatch(Slot& slot, float gesture) {
+  Patch& patch = slot.patch;
+  // Match cv_scaler.cc's post-CV smoothing at the firmware's 2 kHz cadence.
+  const auto bind = [&](float& dest, int id, float coefficient, float cap = kCap9995) {
+    const float target = std::clamp(panel[id] + gesture * panel[id + 1], 0.0f, cap);
+    dest = slot.started && coefficient < 1 ? slew(dest, target, coefficient) : target;
+  };
+  patch.exciter_envelope_shape = panel[kExciterEnvelopeShape];
+  // Alternate's detune lookup reads the next entry even at the last point.
+  patch.exciter_bow_level = values[kEngineMode] ?
+      std::min(panel[kBowLevel], 0x1.fffffep-1f) : panel[kBowLevel];
+  patch.exciter_blow_level = panel[kBlowLevel];
+  patch.exciter_strike_level = panel[kStrikeLevel];
+  patch.exciter_signature = values[kSignature];
+  bind(patch.exciter_bow_timbre, kBowTimbre, 1);
+  bind(patch.exciter_blow_meta, kBlowMeta, 0.05f);
+  bind(patch.exciter_blow_timbre, kBlowTimbre, 1);
+  bind(patch.exciter_strike_meta, kStrikeMeta, 0.05f);
+  bind(patch.exciter_strike_timbre, kStrikeTimbre, 1, kCap995);
+  bind(patch.resonator_geometry, kResonatorGeometry, 0.05f);
+  bind(patch.resonator_brightness, kResonatorBrightness, 1);
+  bind(patch.resonator_damping, kResonatorDamping, 1);
+  bind(patch.resonator_position, kResonatorPosition, 0.01f);
+  patch.resonator_modulation_frequency =
+      (0.4f + 0.8f * values[kModulationSpeed]) / float(kReferenceRate);
+  patch.resonator_modulation_offset = 0.05f + 0.1f * values[kModulationStrength];
+}
+
+void Engine::Impl::renderBlock() {
+  constexpr int count = kEngineBlockSize;
+  static_assert(count == elements::kMaxBlockSize);
+  const int polyphony = router.polyphony();
+  const bool alternate = values[kEngineMode] != 0;
+  for (int id = 0; id < kParameterCount; ++id)
+    panel[id] = running ? slew(panel[id], values[id], 0.01f) : values[id];
+
+  const float wheel = router.modWheelRouting() == 0 ? 0 : router.modWheel();
+  const auto gesture = [wheel](float pressure) {
+    return kTimbreGesture * std::min(1.0f, wheel + pressure);
+  };
+  // Space is shared by all notes. Use the strongest pressure on a held key.
+  float pressure = 0;
+  for (int v = 0; v < polyphony; ++v)
+    if (router.voice(v).gate) pressure = std::max(pressure, router.voice(v).pressure);
+  const float target = std::clamp(panel[kSpace] + gesture(pressure) * panel[kSpaceDepth], 0.f, 2.f);
+  space = running ? slew(space, target, 0.01f) : target;
+  const float pitchFm = panel[kPitchFm] * router.modWheel();
+  fm = running ? slew(fm, pitchFm, 0.5f) : pitchFm;
+  const float transpose = values[kCoarseTransposition] + panel[kFineTune] + fm;
+
+  // Part::Process uses main as right and aux as left.
+  const float width = std::min(space, 1.0f);
+  const float rawMix = width <= 0.05f ? 1 : (width <= 0.1f ? 2 - width * 20 : 0);
+  const float wet = std::max(0.0f, width - 0.1f);
+  const float spread = std::min(0.7f, wet);
+  const float amount = std::max(0.0f, wet - 0.5f);
+  std::fill_n(main, count, 0.0f);
+  std::fill_n(aux, count, 0.0f);
+  exciterLevel = 0;
+
+  for (int v = 0; v < polyphony; ++v) {
+    auto& slot = dsp.slots[v];
+    const auto& state = router.voice(v);
+    const bool attack = router.consumeAttack(v);
+    const bool gate = state.gate || attack;
+    if (!gate && !slot.started) continue;
+    updatePatch(slot, gesture(state.pressure));
+    slot.started = true;
+    const float midi = state.note + transpose + state.bendOffset;
+    const float strength = router.strengthFor(v);
+    if (alternate) {
+      if (attack) slot.alternate.Retrigger();
+      // Ominous adds strength directly to the VCA even with a low gate.
+      slot.alternate.Process(slot.patch, midi, gate ? strength : 0, gate,
+                             silence, silence, raw, center, sides, count);
+      // Raw FM bypasses that VCA. Fade its direct feed over one tick.
+      const float next = gate ? 1.0f : 0.0f;
+      for (int i = 0; i < count; ++i) {
+        raw[i] *= slot.rawGain + (next - slot.rawGain) * (i + 1) / count;
+        exciterLevel = std::max(exciterLevel, std::abs(raw[i]));
+      }
+      slot.rawGain = next;
+    } else {
+      if (attack) slot.voice.Retrigger();
+      const int pitch = std::clamp(int((midi + 48) * 256), 0, 65535);
+      const float frequency = elements::lut_midi_to_f_high[pitch >> 8] *
+                              elements::lut_midi_to_f_low[pitch & 0xff];
+      slot.voice.set_resonator_model(elements::ResonatorModel(int(values[kResonatorModel])));
+      slot.voice.Process(slot.patch, frequency, strength, gate, silence, silence,
+                         raw, center, sides, count);
+      exciterLevel = std::max(exciterLevel, slot.voice.exciter_level() * 16);
+    }
+    for (int j = 0; j < count; ++j) {
+      const float side = sides[j] * spread;
+      const float left = center[j] + side;
+      main[j] += center[j] - side;
+      aux[j] += left + (raw[j] - left) * rawMix;
+    }
+  }
+
+  for (int i = 0; i < count; ++i) {
+    if (!alternate) {
+      main[i] = stmlib::SoftLimit(main[i]);
+      aux[i] = stmlib::SoftLimit(aux[i]);
+    }
+    const float delta = main[i] * main[i] - resonatorLevel;
+    resonatorLevel += delta * (delta > 0 ? 0.05f : 0.0005f);
+  }
+  const bool freeze = space >= 1.75f;
+  dsp.reverb.set_amount(amount);
+  dsp.reverb.set_diffusion(values[kReverbDiffusion]);
+  dsp.reverb.set_time(freeze ? 1 : 0.35f + 1.2f * amount);
+  dsp.reverb.set_input_gain(freeze ? 0 : 0.2f);
+  dsp.reverb.set_lp(freeze ? 1 : values[kReverbLowPass]);
+  dsp.reverb.Process(main, aux, count);
+  output.push(aux, main);
+  running = true;
+  if (!(resonatorLevel < 200)) panic = true;
+}
+
+void Engine::Impl::publishMeter() {
+  MeterSnapshot snapshot;
+  snapshot.exciterLevel = std::min(1.0f, exciterLevel);
+  snapshot.resonatorLevel = std::min(1.0f, resonatorLevel * 16);
+  snapshot.masterLevel = std::max(snapshot.exciterLevel, snapshot.resonatorLevel);
+  snapshot.error = error;
+  for (int v = 0; v < router.polyphony(); ++v) {
+    const auto& slot = dsp.slots[v];
+    snapshot.voiceActive[v] = router.voice(v).gate ||
+        (!values[kEngineMode] && slot.started && slot.voice.exciter_level() > 1e-3f);
+  }
+  meter.publish(snapshot);
+}
 
 void Engine::render(const VoiceEvent* events, int eventCount, float* stereoOut, int frames) {
-  Impl& engine = *impl_;
-  if (frames <= 0 || !stereoOut) return;
+  if (!stereoOut || frames <= 0) return;
+  auto& engine = *impl_;
   if (!events) eventCount = 0;
+  if (engine.panic) {
+    engine.resetFirmware();
+    engine.panic = false;
+  }
   stmlib::Random::Seed(engine.noiseSeed);
-  const float pitchScale = static_cast<float>(rateRatio(engine.sampleRate));
-
-  // ---- Render-time patch mirror: SR-scaled modulation + gesture mapping ----
-  Patch& patch = engine.patch;
-  patch.resonator_modulation_frequency =
-      (0.4f + 0.8f * engine.values[kModulationSpeed]) / static_cast<float>(engine.sampleRate);
-  patch.resonator_modulation_offset = 0.05f + 0.1f * engine.values[kModulationStrength];
-
-  const int routing = stepped(engine.values[kModWheelRouting], 2.0f);
-  const auto updateGestures = [&] {
-    const float wheel = routing == 0 ? 0.0f : engine.router.modWheel();
-    const auto modulate = [&](int id, float cap = kCap9995) {
-      // Each modulated parameter is immediately followed by its bipolar depth.
-      return std::clamp(engine.values[id] + kTimbreGesture * wheel * engine.values[id + 1],
-                        0.0f, cap);
-    };
-    patch.exciter_bow_timbre = modulate(kBowTimbre);
-    patch.exciter_blow_meta = modulate(kBlowMeta);
-    patch.exciter_blow_timbre = modulate(kBlowTimbre);
-    patch.exciter_strike_meta = modulate(kStrikeMeta);
-    patch.exciter_strike_timbre = modulate(kStrikeTimbre, kCap995);
-    patch.resonator_brightness = modulate(kResonatorBrightness);
-    patch.resonator_damping = modulate(kResonatorDamping);
-    patch.resonator_geometry = modulate(kResonatorGeometry);
-    patch.resonator_position = modulate(kResonatorPosition);
-    patch.space = modulate(kSpace, 2.0f);
-  };
-
-  const int polyphony = engine.router.polyphony();
-  const bool ominousMode = engine.engineMode == 1;
-  // The alternate oscillator interpolates a 65-point detune table with
-  // index + 1, so its normalized lookup position must be strictly below 1.
-  patch.exciter_bow_level = ominousMode
-      ? std::min(engine.values[kBowLevel], 0x1.fffffep-1f) : engine.values[kBowLevel];
-  const int model = stepped(engine.values[kResonatorModel], 2.0f);
-  const float coarse = engine.values[kCoarseTransposition];
-
-  int frame = 0;
-  int consumed = 0;
-  float exciterMeter = 0.0f;
-
-  while (frame < frames) {
-    const int start = consumed;
-    while (consumed < eventCount && events[consumed].position <= frame) ++consumed;
-    if (consumed > start) engine.router.process(events + start, consumed - start);
-    if (frame == 0 || consumed > start) updateGestures();
-    // Split at events, including inside the final short host sub-block.
-    int count = std::min(frames - frame, kEngineBlockSize);
-    if (consumed < eventCount) count = std::min(count, events[consumed].position - frame);
-
-    // Panic block: silence + voice reset, mirroring part.cc's panic path.
-    if (engine.panic) {
-      engine.resetFirmware();
-      engine.panic = false;
-    }
-    if (engine.muted) {
-      // Held-mute until the next note-on: accents forced to zero.
-      bool anyNote = false;
-      for (int v = 0; v < polyphony; ++v) anyNote |= engine.router.voice(v).gate;
-      if (anyNote) engine.muted = false;
-      if (engine.muted) {
-        for (int i = 0; i < count; ++i) {
-          stereoOut[2 * (frame + i)] = 0.0f;
-          stereoOut[2 * (frame + i) + 1] = 0.0f;
+  int next = 0;
+  for (int i = 0; i < frames; ++i) {
+    while (next < eventCount && events[next].position <= i) dispatch(events[next++]);
+    if (engine.output.needsBlock()) {
+      if (!engine.running) {
+        bool start = false;
+        for (int v = 0; v < engine.router.polyphony(); ++v)
+          start |= engine.router.voice(v).gate || engine.router.voice(v).attack;
+        if (!start) {
+          stereoOut[2 * i] = stereoOut[2 * i + 1] = 0;
+          continue;
         }
-        frame += count;
-        continue;
       }
+      engine.renderBlock();
     }
-
-    // ---- Per-voice render + mixdown (exact part.cc semantics) ----
-    std::fill(engine.main, engine.main + count, 0.0f);
-    std::fill(engine.aux, engine.aux + count, 0.0f);
-
-    float space = patch.space >= 1.0f ? 1.0f : patch.space;
-    float rawGain = space <= 0.05f ? 1.0f : (space <= 0.1f ? 2.0f - space * 20.0f : 0.0f);
-    space = space >= 0.1f ? space - 0.1f : 0.0f;
-    const float spread = space <= 0.7f ? space : 0.7f;
-    const float reverbAmount = space >= 0.5f ? 1.0f * (space - 0.5f) : 0.0f;
-    const float reverbTime = 0.35f + 1.2f * reverbAmount;
-
-    int activeVoice = 0;
-    std::uint32_t newestAge = 0;
-    for (int v = 0; v < polyphony; ++v) {
-      const VoiceState& state = engine.router.voice(v);
-      if (state.age >= newestAge) {
-        newestAge = state.age;
-        activeVoice = v;
-      }
-      float midiPitch = state.note + coarse + state.bendOffset;
-      const float strength = engine.router.strengthFor(v);
-
-      if (ominousMode) {
-        engine.dsp.ominous[v].Process(patch, midiPitch + engine.alternatePitch, strength,
-                                      state.gate, engine.silence, engine.silence, engine.raw,
-                                      engine.center, engine.sides, static_cast<size_t>(count));
-      } else {
-        int pitch = static_cast<int>((midiPitch + 48.0f) * 256.0f);
-        pitch = std::clamp(pitch, 0, 65535);
-        const float frequency = elements::lut_midi_to_f_high[pitch >> 8] *
-                                elements::lut_midi_to_f_low[pitch & 0xff] * pitchScale;
-        engine.dsp.voices[v].set_resonator_model(
-            static_cast<elements::ResonatorModel>(model));
-        engine.dsp.voices[v].Process(patch, frequency, strength, state.gate, engine.silence,
-                                 engine.silence, engine.raw, engine.center, engine.sides,
-                                 static_cast<size_t>(count));
-      }
-
-      for (int j = 0; j < count; ++j) {
-        const float side = engine.sides[j] * spread;
-        const float r = engine.center[j] - side;
-        const float l = engine.center[j] + side;
-        engine.main[j] += r;
-        engine.aux[j] += l + (engine.raw[j] - l) * rawGain;
-      }
-    }
-
-    // Pre-clipping (non-ominous), exactly part.cc.
-    if (!ominousMode) {
-      for (int i = 0; i < count; ++i) {
-        engine.main[i] = stmlib::SoftLimit(engine.main[i]);
-        engine.aux[i] = stmlib::SoftLimit(engine.aux[i]);
-      }
-    }
-
-    // Metering (part.cc math; telemetry only, never affects audio).
-    exciterMeter = engine.dsp.voices[activeVoice].exciter_level();
-    for (int i = 0; i < count; ++i) {
-      const float error = engine.main[i] * engine.main[i] - engine.resonatorLevel;
-      engine.resonatorLevel += error * (error > 0.0f ? 0.05f : 0.0005f);
-    }
-    if (engine.resonatorLevel >= 200.0f) engine.panic = true;  // blow-up guard
-
-    // ---- Reverb (exact part.cc) ----
-    engine.dsp.reverb.set_amount(reverbAmount);
-    engine.dsp.reverb.set_diffusion(patch.reverb_diffusion);
-    if (patch.space >= 1.75f) {
-      engine.dsp.reverb.set_time(1.0f);
-      engine.dsp.reverb.set_input_gain(0.0f);
-      engine.dsp.reverb.set_lp(1.0f);
-    } else {
-      engine.dsp.reverb.set_time(reverbTime);
-      engine.dsp.reverb.set_input_gain(0.2f);
-      engine.dsp.reverb.set_lp(patch.reverb_lp);
-    }
-    engine.dsp.reverb.Process(engine.main, engine.aux, static_cast<size_t>(count));
-
-    // ---- Output (interleaved L/R; part.cc main=right, aux=left) ----
-    for (int i = 0; i < count; ++i) {
-      stereoOut[2 * (frame + i)] = engine.aux[i];
-      stereoOut[2 * (frame + i) + 1] = engine.main[i];
-    }
-    frame += count;
+    engine.output.read(stereoOut + 2 * i);
   }
-
   engine.noiseSeed = stmlib::Random::state();
-  // Publish metering (~per-render; the shell throttles UI reads).
-  MeterSnapshot snapshot;
-  snapshot.exciterLevel = ominousMode
-      ? (patch.exciter_blow_level + patch.exciter_strike_level) * 0.5f
-      : std::clamp(exciterMeter * 16.0f, 0.0f, 1.0f);
-  if (engine.muted) snapshot.exciterLevel = 0.0f;
-  const float resonator = engine.resonatorLevel * 16.0f;
-  snapshot.resonatorLevel = resonator < 1.0f ? resonator : 1.0f;
-  snapshot.masterLevel = std::max(snapshot.exciterLevel, snapshot.resonatorLevel);
-  snapshot.error = engine.error;
-  for (int v = 0; v < kMaxVoices; ++v) {
-    snapshot.voiceActive[v] = !engine.muted && v < polyphony &&
-        (engine.router.voice(v).gate ||
-         (!ominousMode && engine.dsp.voices[v].exciter_level() > 1e-3f));
-  }
-  engine.meter.publish(snapshot);
+  engine.publishMeter();
 }
 
 }  // namespace polyhedra::core

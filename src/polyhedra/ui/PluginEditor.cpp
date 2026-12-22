@@ -10,7 +10,7 @@ using namespace core;
 
 juce::Colour accentFor(int id) {
   if (id < kResonatorGeometry) return ink::coral;
-  if (id < kModulationSpeed) return ink::violet;
+  if (id < kModulationSpeed || id == kFineTune || id == kPitchFm) return ink::violet;
   if (id >= kSpace && id < kPolyphony) return ink::gold;
   return ink::mint;
 }
@@ -140,10 +140,16 @@ void PluginEditor::bindParameter(int id) {
     auto slider = std::make_unique<juce::Slider>();
     const bool level = id == kBowLevel || id == kBlowLevel || id == kStrikeLevel;
     slider->setSliderStyle(level           ? juce::Slider::LinearVertical
-                           : param.min < 0 ? juce::Slider::LinearHorizontal
+                           : param.min == -1 ? juce::Slider::LinearHorizontal
                                            : juce::Slider::RotaryHorizontalVerticalDrag);
     slider->setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     slider->setRange(param.min, param.max);
+    if (id == kFineTune || id == kPitchFm) {
+      slider->setDoubleClickReturnValue(true, 0);
+      slider->setPopupDisplayEnabled(true, false, this);
+      slider->setTextValueSuffix(" st");
+      slider->setNumDecimalPlacesToDisplay(2);
+    }
     slider->setColour(juce::Slider::rotarySliderFillColourId, accentFor(id));
     slider->setColour(juce::Slider::trackColourId, accentFor(id));
     slider->onValueChange = [edit, raw = slider.get()] { edit(float(raw->getValue())); };
@@ -222,7 +228,7 @@ void PluginEditor::paint(juce::Graphics& g) {
   panel(766, 291, 222, 397, "PERFORMANCE", ink::mint);
   g.setColour(ink::line);
   for (int x : {120, 283, 517}) g.fillRect(l.x(x), l.y(98), 1, l.y(169));
-  for (int x : {160, 306, 452, 598}) g.fillRect(l.x(x), l.y(334), 1, l.y(156));
+  for (int x : {136, 260, 384, 508, 600}) g.fillRect(l.x(x), l.y(334), 1, l.y(156));
   g.fillRect(l.x(420), l.y(561), 1, l.y(111));
   g.fillRect(l.x(780), l.y(622), l.x(194), 1);
   g.fillRect(l.x(207), l.y(16), 1, l.y(26));
@@ -291,13 +297,15 @@ void PluginEditor::resized() {
   source(kBlowLevel, 315, kBlowTimbre, 469);
   source(kStrikeLevel, 551, kStrikeTimbre, 705);
   const auto resonator = [&](int id, const char* name, int x) {
-    knob(id, name, x, 378, 40, 136);
-    depth(id + 1, x, 461, 112);
+    knob(id, name, x, 378, 38, 118);
+    depth(id + 1, x, 461, 102);
   };
-  resonator(kResonatorGeometry, "Geometry", 87);
-  resonator(kResonatorBrightness, "Brightness", 233);
-  resonator(kResonatorDamping, "Damping", 379);
-  resonator(kResonatorPosition, "Position", 525);
+  resonator(kResonatorGeometry, "Geometry", 74);
+  resonator(kResonatorBrightness, "Brightness", 198);
+  resonator(kResonatorDamping, "Damping", 322);
+  resonator(kResonatorPosition, "Position", 446);
+  knob(kFineTune, "Fine Tune", 554, 360, 22, 86);
+  knob(kPitchFm, "Pitch FM", 554, 444, 22, 86);
   field(kResonatorModel, "Model", 676, 376, 118);
   field(kCoarseTransposition, "Transpose", 676, 457, 128);
 

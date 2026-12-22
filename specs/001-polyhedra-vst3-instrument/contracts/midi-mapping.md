@@ -17,17 +17,18 @@
 | Channel/Polymorphic Pressure (ch) | `Pressure` | 0–1, scaled by **Pressure Depth** (id 35); per-note in per-note mode, else shared across active voices |
 | Pitch Bend (ch) | `Bend` | semitones: `(value−8192)/8192 · Pitch Bend Range (id 33)`; per-note in per-note mode, else global |
 | CC 1 (Mod Wheel) | `ModWheel` | 0–1; routed by **Mod-Wheel Routing** (id 36): Energy → acts as pressure source; Timbre → modulates exciter timbres via section depths; Energy+Timbre → both |
-| CC 123 / editor panic / transport reset | `AllNotesOff` | releases all voices cleanly (natural tails, FR-015/FR-022) |
+| CC 123 | `AllNotesOff` | releases all voices cleanly (natural tails, FR-015/FR-022) |
 
 - **Velocity**: strike excitation intensity (pristine `strike_strength` path) — the clarified spec default mapping (FR-004).
-- **Pressure**: excitation energy — feeds pristine `PerformanceState.modulation`-equivalent energy path (module's pressure CV behavior), scaled by Pressure Depth and each section's Depth parameters (ids 3/6/8/11/13/16/18/20/22/28).
+- **Pressure**: excitation energy — feeds the `PerformanceState.strength` path (module's pressure CV behavior), scaled by Pressure Depth and each section's Depth parameters (ids 3/6/8/11/13/16/18/20/22/28).
 
 ## Voice routing (FR-006, ≤4 voices)
 
 - Allocation via stmlib `voice_allocator` semantics over the 4 engine voices: most-recent note wins a free voice; when none are free, steal order = oldest released voice → oldest gated voice; retrigger of an already-sounding pitch reuses that voice (no self-steal).
 - Per-note mode: channel+key identifies a voice; shared mode: key identifies a voice (module behavior).
 - **Mono (Polyphony = 1)**: highest-note-last-pressed priority with note-stack memory; release returns to previous held note (musical mono legato), module gate behavior for retrigger.
-- Note events are sample-accurate: events carry their block-relative position; the core dispatches them at sub-block boundaries (≤24 samples).
+- Events are dispatched at their host sample offsets. A cold start begins on the first note. During playback the DSP sees the latest values on the next 16-sample tick at 32 kHz. Each slot latches one attack per tick, including short gates. A stolen or repeated polyphonic note re-arms the gate detector.
+- CC 1 also drives Pitch FM independently of timbre and energy routing. The full-wheel pitch change is the value of parameter 39 in semitones.
 
 ## Host tempo (FR-016)
 

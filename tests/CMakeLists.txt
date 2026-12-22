@@ -23,6 +23,7 @@ polyhedra_suite(EngineConfigTests unit/EngineConfigTests.cpp)
 polyhedra_suite(MeterTests unit/MeterTests.cpp)
 
 # User Story 1 (Phase 3)
+polyhedra_suite(PerformanceTests reference/PerformanceTests.cpp)
 polyhedra_suite(ParityTests reference/ParityTests.cpp)
 polyhedra_suite(VoiceRouterTests unit/VoiceRouterTests.cpp)
 polyhedra_suite(LifecycleTests integration/LifecycleTests.cpp)

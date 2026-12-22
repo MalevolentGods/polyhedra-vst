@@ -8,22 +8,22 @@ Entities, fields, relationships, validation rules, and state transitions for the
 
 ### Parameter
 
-A single controllable quantity of the engine. One registry, 38 entries (full table: `contracts/parameters.md`).
+A single controllable quantity of the engine. One registry, 40 entries (full table: `contracts/parameters.md`).
 
 - **id**: stable integer (host automation id) and ASCII name (e.g., `Resonator Damping`).
 - **section**: `exciter | resonator | modulation | space | performance`.
 - **kind**: `continuous | stepped | action`.
 - **range/default/law**: min, max, default, display law (linear, bipolar, stepped-3 for resonator model, stepped-2 for engine mode / MPE mode).
-- **automatable**: true for all 38 (FR-005); actions (panic) are not parameters.
+- **automatable**: true for all 40 (FR-005); actions (panic) are not parameters.
 - **value**: current float in native units (0–1 patch space for Elements fields; ±1 for depths; 1–4 polyphony; ±24 semitones bend range).
 
 Validation: registry is immutable at runtime; unknown id on automation/state load → ignored + counted (corruption handling, FR-012).
 
 ### PatchState
 
-Complete, ordered snapshot of all 38 parameter values — the unit of preset/project persistence.
+Complete, ordered snapshot of all 40 parameter values — the unit of preset/project persistence.
 
-- **values[38]**: native-unit floats/enums in registry order.
+- **values[40]**: native-unit floats/enums in registry order.
 - **schemaVersion**: integer; monotonic; unknown version → reject per FR-012.
 - Equality: exact float equality required for round-trip claims (SC-003/SC-006) — serialization is binary, so restore is bit-exact.
 
@@ -70,7 +70,7 @@ Audio→editor telemetry, lock-free copy at ~30 Hz: master level, per-voice acti
 
 ## Relationships
 
-- Parameter 1..38 → PatchState (registry order defines PatchState layout).
+- Parameter IDs 0..39 → PatchState (registry order defines PatchState layout).
 - PatchState 1:1 → Preset body; Preset N:1 → PresetBank; user Preset ↔ portable file (lossless, digest-verified).
 - PerformanceInput → Voice(s) via VoiceRouter (MIDI mapping contract); Voice(s) → engine Part (4 max).
 - MeterSnapshot ← audio thread; → editor only.
@@ -99,4 +99,4 @@ Every change to state/init/audio path re-runs this scenario on both platforms.
 3. Audio thread performs no allocation/lock/IO after init (constitution IV — asserted by ASAN/TSAN presets + code review gate).
 4. Meter/preset/state reads from the audio thread are lock-free and wait-free for the writer path used.
 5. Factory presets are immutable at runtime; user operations never mutate factory bodies.
-6. All 38 parameters restorable to exact defaults from `EngineParams.h` (SC-002 default parity).
+6. All 40 parameters restorable to exact defaults from `EngineParams.h` (SC-002 default parity).

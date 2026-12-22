@@ -1,132 +1,157 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// T020: sample-rate sweep (FR-007): pitch accuracy within 1 cent at
-// 44.1/48/88.2/96/176.4/192 kHz; buffer sizes 32+; stable output.
 #include "TestHarness.h"
+#include "polyhedra/core/Engine.h"
 
 #include <algorithm>
 #include <cmath>
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
+#include <complex>
+#include <numbers>
 #include <vector>
 
-#include "polyhedra/core/Engine.h"
-
 using namespace polyhedra::core;
-
 namespace {
+using Audio = std::vector<float>;
+constexpr double tau = 2 * std::numbers::pi;
+constexpr int rates[] = {32000, 44100, 48000, 88200, 96000, 176400, 192000};
 
-// Measures the resonator's spectral magnitude at 64 absolute-Hz probe bins
-// per rate and asserts rate invariance within 0.5 dB against the module's
-// native 32 kHz render (the SR scaling contract, research R3).
-}  // namespace
+Audio strike(int rate) {
+  Engine engine({double(rate), 128, 1, 0});
+  engine.setParameter(kBowLevel, 0);
+  engine.setParameter(kResonatorDamping, 0.88f);
+  engine.setParameter(kSpace, 0);
+  Audio stereo(rate * 2);
+  VoiceEvent on{VoiceEvent::Kind::NoteOn, 0, 69, 0.8f};
+  VoiceEvent off{VoiceEvent::Kind::NoteOff, 0, 69, 0};
+  for (int i = 0; i < rate; i += 128) {
+    auto* event = i == 0 ? &on : i == 128 ? &off : nullptr;
+    engine.render(event, event ? 1 : 0, stereo.data() + i * 2, std::min(128, rate - i));
+  }
+  return stereo;
+}
+
+// Measure phase advance between two equal-duration Hann windows on main/right.
+// Space zero sends the raw exciter to left and the resonator to right.
+std::complex<double> fundamental(const Audio& audio, int rate, int start) {
+  const int n = rate / 5;
+  std::complex<double> sum{};
+  for (int i = 0; i < n; ++i) {
+    const double sample = audio[2 * (start + i) + 1];
+    sum += sample * (1 - std::cos(tau * i / n)) * std::polar(1.0, -tau * 440 * i / rate);
+  }
+  REQUIRE(std::abs(sum) / n > 1e-5);
+  return sum / double(n);
+}
+}
 
 int main() {
   int failures = 0;
-
-  failures += polyhedra::test::run("resonator spectrum is rate-invariant within 0.5 dB of the 32 kHz reference", [] {
-    const double rates[] = {32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
-    // Pitch accuracy at rate R is defined relative to the module's own
-    // 32 kHz render of the same note (the SR scaling contract, R3).
-    std::vector<double> referenceMagnitudes;
-    for (double rate : rates) {
-      Engine engine(EngineConfig{rate, 128, 1, 0});
-      engine.setParameter(kBowLevel, 0.0f);
-      engine.setParameter(kStrikeLevel, 0.9f);
-      engine.setParameter(kBlowLevel, 0.0f);
-      engine.setParameter(kResonatorDamping, 0.15f);  // long ring
-      engine.setParameter(kSpace, 0.0f);              // dry for measurement
-      std::vector<VoiceEvent> events = {{VoiceEvent::Kind::NoteOn, 0, 69, 0.9f, 0}};
-      // Strike and release: analyze the free RESONATOR RING (the exciter is
-      // quiescent), which is rate-invariant by the SR scaling contract. The
-      // sustained-bow balance is a documented exciter-time deviation (R3).
-      std::vector<VoiceEvent> off = {{VoiceEvent::Kind::NoteOff, 0, 69, 0.0f, 128}};
-      const int total = int(rate * 1.2);
-      std::vector<float> interleaved;
-      interleaved.reserve(size_t(total) * 2);
-      int rendered = 0;
-      while (rendered < total) {
-        const int chunk = std::min(128, total - rendered);
-        std::vector<float> out(size_t(chunk) * 2);
-        if (rendered == 0) {
-          engine.render(events.data(), 1, out.data(), chunk);  // strike
-        } else if (rendered == 128) {
-          engine.render(off.data(), 1, out.data(), chunk);     // release at 128
-        } else {
-          engine.render(nullptr, 0, out.data(), chunk);
+  failures += polyhedra::test::run("converter delay, channel isolation and image rejection", [] {
+    for (int rate : rates) {
+      StereoOutput converter;
+      converter.setRate(rate);
+      float left[16]{1}, right[16]{};
+      int peakAt = -1;
+      float peak = 0;
+      for (int i = 0; i < 512; ++i) {
+        if (converter.needsBlock()) {
+          converter.push(left, right);
+          left[0] = 0;
         }
-        for (int i = 0; i < chunk; ++i) {
-          interleaved.push_back(out[size_t(i) * 2]);      // left
+        float frame[2];
+        converter.read(frame);
+        REQUIRE(frame[1] == 0);
+        if (frame[0] > peak) {
+          peak = frame[0];
+          peakAt = i;
         }
-        rendered += chunk;
       }
-      const size_t tailStart = size_t(rate / 2);  // 0.5 s in — the free ring
-      const std::vector<float> tail(interleaved.begin() + tailStart,
-                                    interleaved.begin() + tailStart + 4096);
-      // Rate invariance: the magnitude at 64 absolute-Hz probe bins (110–1100
-      // Hz, the musical register) must match the 32 kHz reference render
-      // within 0.5 dB — this verifies the SR scaling without peak-picking.
-      std::vector<double> magnitudes;
-      for (int hz = 110; hz <= 1100; hz += 16) {
-        const double omega = 2.0 * M_PI * double(hz) / rate;
-        double re = 0.0, im = 0.0;
-        for (size_t i = 0; i < tail.size(); i += 2) {
-          re += tail[i] * std::cos(omega * double(i));
-          im -= tail[i] * std::sin(omega * double(i));
+      REQUIRE(peak > 0.8f && peakAt == converter.latencySamples());
+      if (rate == 32000) continue;
+      converter.reset();
+      // A 12 kHz signal produces a 20 kHz image without proper interpolation.
+      std::complex<double> fundamental{}, image{};
+      int sample = 0;
+      for (int i = 0; i < rate / 5; ++i) {
+        if (converter.needsBlock()) {
+          for (auto& x : left) x = float(std::sin(tau * 12000 * sample++ / 32000));
+          converter.push(left, right);
         }
-        magnitudes.push_back(std::sqrt(re * re + im * im));
+        float frame[2];
+        converter.read(frame);
+        if (i < rate / 10) continue;
+        fundamental += double(frame[0]) * std::polar(1.0, -tau * 12000 * i / rate);
+        image += double(frame[0]) * std::polar(1.0, -tau * 20000 * i / rate);
       }
-      if (referenceMagnitudes.empty()) {
-        referenceMagnitudes = magnitudes;  // module-native 32 kHz baseline
-        continue;
-      }
-      double maxDeltaDb = 0.0;
-      for (size_t bin = 0; bin < magnitudes.size(); ++bin) {
-        const double ref = std::max(referenceMagnitudes[bin], 1e-9);
-        const double now = std::max(magnitudes[bin], 1e-9);
-        maxDeltaDb = std::max(maxDeltaDb, std::fabs(20.0 * std::log10(now / ref)));
-      }
-      std::fprintf(stderr, "rate %g: max spectral delta %.2f dB\n", rate, maxDeltaDb);
-      REQUIRE(maxDeltaDb <= 0.5);
+      REQUIRE(std::abs(std::abs(fundamental) * 20 / rate - 1) < 0.001);
+      REQUIRE(std::abs(image) / std::abs(fundamental) < 0.0001);
     }
   });
-
-  failures += polyhedra::test::run("small buffers render stably at every rate", [] {
-    for (double rate : {44100.0, 96000.0, 192000.0}) {
-      for (int buffer : {32, 64, 128}) {
-        Engine engine(EngineConfig{rate, buffer, 4, 0});
-        std::vector<VoiceEvent> events = {{VoiceEvent::Kind::NoteOn, 0, 64, 0.8f, 0}};
-        std::vector<float> out(size_t(buffer) * 2);
-        for (int block = 0; block < 64; ++block) {
-          engine.render(block == 0 ? events.data() : nullptr, block == 0 ? 1 : 0,
-                        out.data(), buffer);
-          for (float sample : out) {
-            REQUIRE(std::isfinite(sample));  // no NaN/inf (constitution IV)
-            REQUIRE(std::fabs(sample) < 4.0f);
+  failures += polyhedra::test::run("audible resonator tracks A440 within one cent", [] {
+    double reference = 0;
+    for (int rate : rates) {
+      auto audio = strike(rate);
+      const auto a = fundamental(audio, rate, rate / 2);
+      const auto b = fundamental(audio, rate, rate * 7 / 10);
+      const double hz = 440 + std::arg(b / a) * 5 / tau;
+      REQUIRE(std::abs(1200 * std::log2(hz / 440)) < 1);
+      if (rate == 32000) reference = std::abs(a);
+      REQUIRE(std::abs(20 * std::log10(std::abs(a) / reference)) < 0.5);
+    }
+  });
+  failures += polyhedra::test::run("raw strike duration is stable in seconds", [] {
+    for (int rate : rates) {
+      auto audio = strike(rate);
+      int end = 0;
+      for (int i = 0; i < rate; ++i)
+        if (std::abs(audio[2 * i]) > 0.0001f) end = i;
+      REQUIRE(std::abs(double(end) / rate - 0.4742) < 0.003);
+    }
+  });
+  failures += polyhedra::test::run("Alternate tracks low notes including high host rates", [] {
+    for (int rate : {32000, 48000, 96000, 192000}) {
+      for (int key : {12, 18, 69}) {
+        Engine engine({double(rate), rate, 1, 1});
+        engine.setParameter(kSpace, 0);
+        engine.setParameter(kBowLevel, 1);
+        engine.setParameter(kBowTimbre, 0);
+        engine.setParameter(kBlowTimbre, 0);
+        engine.setParameter(kBlowLevel, 1);
+        engine.setParameter(kStrikeLevel, 0);
+        VoiceEvent note{VoiceEvent::Kind::NoteOn, 0, key, 0.8f};
+        Audio audio(rate);
+        engine.render(&note, 1, audio.data(), rate / 2);
+        double first = 0, last = 0;
+        int count = 0;
+        for (int i = rate / 10; i < rate / 2; ++i) {
+          const double x = audio[2 * i], prev = audio[2 * i - 2];
+          REQUIRE(std::isfinite(x));
+          if (x > 0 && prev <= 0) {
+            last = i - x / (x - prev);
+            if (count++ == 0) first = last;
+          }
+        }
+        REQUIRE(count > 4);
+        const double expected = 440 * std::exp2((key - 69) / 12.0);
+        const double measured = (count - 1) * rate / (last - first);
+        REQUIRE(std::abs(1200 * std::log2(measured / expected)) < 1);
+      }
+    }
+  });
+  failures += polyhedra::test::run("small blocks and full detune remain finite", [] {
+    for (int mode : {0, 1}) {
+      for (double rate : {44100., 96000., 192000.}) {
+        Engine engine({rate, 127, 4, mode});
+        engine.setParameter(kBowLevel, 1);
+        engine.dispatch({VoiceEvent::Kind::NoteOn, 0, 64, 0.8f});
+        for (int frames : {32, 64, 127}) {
+          Audio out(2 * frames);
+          for (int i = 0; i < 64; ++i) {
+            engine.render(nullptr, 0, out.data(), frames);
+            for (float sample : out) REQUIRE(std::isfinite(sample) && std::abs(sample) < 4);
           }
         }
       }
     }
   });
-
-  failures += polyhedra::test::run("alternate oscillator pitch tracks host rate", [] {
-    auto render = [](double rate, int pitch) {
-      Engine engine({rate, 512, 1, 1});
-      VoiceEvent note{VoiceEvent::Kind::NoteOn, 0, pitch, 0.8f};
-      std::vector<float> samples(1024);
-      engine.render(&note, 1, samples.data(), 512);
-      return samples;
-    };
-    // An octave higher at twice the rate has identical cycles per sample.
-    REQUIRE(render(32000, 60) == render(64000, 72));
-  });
-  failures += polyhedra::test::run("alternate mode remains finite at full bow level", [] {
-    Engine engine({48000, 127, 1, 1});
-    engine.setParameter(kBowLevel, 1.0f);
-    VoiceEvent note{VoiceEvent::Kind::NoteOn, 0, 60, 0.8f};
-    float samples[254]{};
-    engine.render(&note, 1, samples, 127);
-    for (float sample : samples) REQUIRE(std::isfinite(sample));
-  });
-  return failures == 0 ? 0 : 1;
+  return failures ? 1 : 0;
 }

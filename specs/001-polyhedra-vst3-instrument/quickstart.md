@@ -23,7 +23,7 @@ ctest --test-dir build/dev --output-on-failure
 
 Suites (family TestHarness binaries + CTest):
 - `tests/unit` — core facade, voice routing, parameters, preset store logic.
-- `tests/reference` — 48 kHz bit-parity: seeded phrase renders through pristine `elements::Part` vs Polyhedra core must match ≤1 LSB float (FR-020/SC-007); default-patch sonic identity; 4-voice mode-cap behavior.
+- `tests/reference` — seeded 32 kHz comparison with Elements Part, isolated exciters, native timing, host-rate pitch and converter response.
 - `tests/fixtures` — Python: `python3 tests/fixtures/generate.py --check` regenerates/validates seeded vectors; `reference.py` renders the pristine comparison streams.
 
 Red-Green-Refactor: every behavior lands with its failing test first (constitution III).
