@@ -1,12 +1,18 @@
 # Test suites. Family pattern: plain main() binaries per suite, registered
 # with CTest. Every suite below is written test-first per tasks.md.
 
+add_custom_target(polyhedra_unit_tests)
+
 function(polyhedra_suite name)
   add_executable(${name} ${ARGN})
   target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
   target_link_libraries(${name} PRIVATE polyhedra_core)
   polyhedra_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
+  if(ARGV1 MATCHES "^unit/")
+    add_dependencies(polyhedra_unit_tests ${name})
+    set_tests_properties(${name} PROPERTIES LABELS unit)
+  endif()
   set_tests_properties(${name} PROPERTIES ENVIRONMENT "SRC_DIR=${PROJECT_SOURCE_DIR}")
 endfunction()
 
@@ -49,3 +55,5 @@ polyhedra_suite(ModuleTests integration/ModuleTests.cpp)
 target_link_libraries(ModuleTests PRIVATE sdk_hosting)
 target_compile_definitions(ModuleTests PRIVATE POLYHEDRA_BUNDLE="${CMAKE_BINARY_DIR}/Polyhedra.vst3")
 add_dependencies(ModuleTests Polyhedra)
+
+target_compile_definitions(ModuleTests PRIVATE EXPECTED_VERSION="${POLYHEDRA_VERSION}")

@@ -4,21 +4,23 @@ endif()
 if(NOT CMAKE_VERSION VERSION_EQUAL POLYHEDRA_PIN_CMAKE)
   message(FATAL_ERROR "Expected CMake ${POLYHEDRA_PIN_CMAKE}, got ${CMAKE_VERSION}")
 endif()
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR
-   NOT CMAKE_CXX_COMPILER_VERSION MATCHES "^${POLYHEDRA_PIN_APPLECLANG}")
-  message(FATAL_ERROR
-    "Expected Apple clang ${POLYHEDRA_PIN_APPLECLANG} (recorded build "
-    "${POLYHEDRA_PIN_COMPILER_BUILD}), got ${CMAKE_CXX_COMPILER_ID} "
-    "${CMAKE_CXX_COMPILER_VERSION}")
+option(POLYHEDRA_HOSTED_CI "Allow the GitHub runner's Apple Clang build" OFF)
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+  message(FATAL_ERROR "Apple Clang required")
 endif()
-execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version
-  OUTPUT_VARIABLE compiler_version OUTPUT_STRIP_TRAILING_WHITESPACE
-  COMMAND_ERROR_IS_FATAL ANY)
-if(NOT compiler_version MATCHES "${POLYHEDRA_PIN_COMPILER_BUILD}")
-  message(FATAL_ERROR
-    "Compiler build does not match the recorded pin "
-    "${POLYHEDRA_PIN_COMPILER_BUILD} (re-record pins when the toolchain is "
-    "upgraded)")
+if(NOT POLYHEDRA_HOSTED_CI)
+  if(NOT CMAKE_CXX_COMPILER_VERSION MATCHES "^${POLYHEDRA_PIN_APPLECLANG}")
+    message(FATAL_ERROR "Expected Apple clang ${POLYHEDRA_PIN_APPLECLANG}")
+  endif()
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version
+    OUTPUT_VARIABLE compiler_version OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT compiler_version MATCHES "${POLYHEDRA_PIN_COMPILER_BUILD}")
+    message(FATAL_ERROR
+      "Compiler build does not match the recorded pin "
+      "${POLYHEDRA_PIN_COMPILER_BUILD} (re-record pins when the toolchain is "
+      "upgraded)")
+  endif()
 endif()
 execute_process(COMMAND xcrun --show-sdk-path OUTPUT_VARIABLE sdk_path
   OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)

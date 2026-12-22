@@ -21,6 +21,7 @@ int main() {
     const auto& factory = module->getFactory();
     const auto classes = factory.classInfos();
     REQUIRE(classes.size() == 2);
+    for (const auto& info : classes) REQUIRE(info.version() == EXPECTED_VERSION);
     auto component = factory.createInstance<IComponent>(classes[0].ID());
     REQUIRE(component && component->initialize(&host) == kResultOk);
     TUID controllerId{};

@@ -8,7 +8,7 @@ namespace polyhedra::plugin {
 
 inline constexpr const char* kVendor = "Malevolent Gods";
 inline constexpr const char* kPluginName = "Polyhedra";
-inline constexpr const char* kPluginVersion = "0.1.0";
+inline constexpr const char* kPluginVersion = POLYHEDRA_PLUGIN_VERSION;
 inline constexpr int kPresetUidCount = 2;  // processor + controller
 
 // Same four packed words as the original factory, in SDK platform byte order.

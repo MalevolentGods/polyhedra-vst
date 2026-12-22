@@ -1,40 +1,113 @@
-name: CI
+name: CI and releases
 
 on:
+  pull_request:
   push:
     branches: [main, "001-*"]
-  pull_request:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  CMAKE_BUILD_PARALLEL_LEVEL: "3"
 
 jobs:
-  macos:
-    runs-on: macos-latest
+  test:
+    if: github.event.deleted != true
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            preset: dev
+            platform: macOS-arm64
+          - runner: windows-2025
+            preset: dev-win
+            platform: Windows-x64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - &windows
+        name: Activate Windows x64 developer tools
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          submodules: recursive
-      - name: Configure
-        run: cmake --preset dev
-      - name: Build (warnings-as-errors)
-        run: cmake --build build/dev -j
-      - name: Test
-        run: ctest --test-dir build/dev --output-on-failure
-      - name: Validator gate
-        run: python3 scripts/build-sdk-validator.py build/dev/Polyhedra.vst3
-      - name: ASAN
+          arch: x64
+      - &mac
+        name: Install pinned CMake
+        if: runner.os == 'macOS'
         run: |
-          cmake --preset asan
-          cmake --build build/asan -j
-          ctest --test-dir build/asan --output-on-failure -E "Lifecycle"
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -m pip install cmake==3.27.6
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DPOLYHEDRA_HOSTED_CI=ON
+      - name: Build unit tests
+        run: cmake --build --preset ${{ matrix.preset }} --target polyhedra_unit_tests
+      - name: Run unit tests
+        run: ctest --preset ${{ matrix.preset }} -L unit --no-tests=error
+      - name: Build debug plugin and remaining tests
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Run integration and reference tests
+        run: ctest --preset ${{ matrix.preset }} -LE unit --no-tests=error
+      - name: OpenStudio validator when installed
+        if: runner.os == 'macOS'
+        run: python3 scripts/build-sdk-validator.py build/dev/Polyhedra.vst3
+      - name: Address and undefined behavior sanitizers
+        if: runner.os == 'macOS'
+        run: |
+          cmake --preset asan -DPOLYHEDRA_HOSTED_CI=ON
+          cmake --build --preset asan
+          ctest --test-dir build/asan --output-on-failure --no-tests=error -E Lifecycle
 
-  windows:
-    runs-on: windows-latest
+  package:
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - *windows
+      - *mac
+      - name: Configure release
+        shell: bash
+        run: |
+          cmake --preset "${{ matrix.preset }}" -B build/dist \
+            -DCMAKE_BUILD_TYPE=Release -DPOLYHEDRA_HOSTED_CI=ON \
+            -DPOLYHEDRA_RELEASE_VERSION="${GITHUB_REF_NAME#v}"
+      - name: Build release
+        run: cmake --build build/dist
+      - name: Test release including VST3 module loading and playback
+        run: ctest --test-dir build/dist --output-on-failure --no-tests=error
+      - name: Package VST3 and notices
+        working-directory: build/dist
+        shell: bash
+        run: |
+          cp ../../LICENSE ../../THIRD_PARTY_NOTICES.md .
+          cmake -E tar cf "Polyhedra-$GITHUB_REF_NAME-${{ matrix.platform }}.zip" --format=zip -- Polyhedra.vst3 LICENSE THIRD_PARTY_NOTICES.md
+      - uses: actions/upload-artifact@v4
         with:
-          submodules: recursive
-      - name: Configure
-        run: cmake --preset dev-win
-      - name: Build (warnings-as-errors)
-        run: cmake --build build/dev-win -j
-      - name: Test
-        run: ctest --test-dir build/dev-win --output-on-failure
+          name: ${{ matrix.platform }}
+          path: build/dist/Polyhedra-*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish both archives together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Polyhedra $GITHUB_REF_NAME" \
+            "Polyhedra-$GITHUB_REF_NAME-macOS-arm64.zip" \
+            "Polyhedra-$GITHUB_REF_NAME-Windows-x64.zip"

@@ -28,6 +28,33 @@ ctest --test-dir build/dev  # full test matrix
 
 The VST3 bundle lands in `build/dev/Polyhedra.vst3`.
 
+## CI and releases
+
+Pull requests and pushes to `main` or `001-*` run unit tests on macOS arm64
+and Windows x64 before building the plugin for integration and reference tests.
+Hosted Mac builds use the runner's Apple Clang with CMake 3.27.6.
+Local builds retain the exact compiler pin.
+
+Use Conventional Commits (for example, `fix: correct preset loading` or
+`feat: add a preset category`). From a clean release branch, run:
+
+```sh
+cz bump --check-consistency
+git push origin HEAD
+git push origin "v$(cz version --project)"
+```
+
+Commitizen updates `.cz.toml` and the CMake source version, commits the
+change and creates a local tag. Use `cz bump --increment PATCH` if there
+are no eligible commits and you want a patch release.
+
+Pushing a tag such as `v1.2.3` starts the release workflow. Only numeric
+`vMAJOR.MINOR.PATCH` tags match. Both platforms must pass CI before the
+Release builds start. The tag supplies the VST3 version and macOS bundle
+version. After both Release builds pass the full suite, GitHub publishes
+one release with two ZIPs containing the plugin, license and notices.
+The macOS bundle is ad-hoc signed and unnotarized. Windows is unsigned.
+
 ## Parameter overview
 
 The editor groups the 38 parameters into the module's functional sections:
