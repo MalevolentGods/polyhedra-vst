@@ -9,7 +9,11 @@
 #include "pluginterfaces/base/conststringtable.h"
 #include "public.sdk/source/vst/vstparameters.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include "polyhedra/plugin/MidiInput.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -34,7 +38,13 @@ tresult PLUGIN_API Vst3Controller::initialize(FUnknown* context) {
         defaultNormalized(index), steps,
         ParameterInfo::kCanAutomate | (steps > 0 ? ParameterInfo::kIsList : 0));
     parameters.addParameter(parameter);
-    session_->setParameterValue(index, polyhedra::core::kParameterTable[index].def);
+  }
+  for (int id = kBendBase; id <= kAllOff; ++id) {
+    const auto* title = id < kPressureBase ? STR16("Pitch Bend") :
+                        id < kWheel ? STR16("Channel Pressure") :
+                        id == kWheel ? STR16("Mod Wheel") : STR16("All Notes Off");
+    parameters.addParameter(new Parameter(title, id, nullptr, id < kPressureBase ? 0.5 : 0,
+                                          0, ParameterInfo::kIsHidden | ParameterInfo::kIsReadOnly));
   }
   return kResultOk;
 }
@@ -44,32 +54,28 @@ tresult PLUGIN_API Vst3Controller::terminate() {
   return EditController::terminate();
 }
 
-tresult PLUGIN_API Vst3Controller::connect(IConnectionPoint* other) {
-  processor_ = other;
-  // Push the full current parameter set to the processor (initial sync).
-  for (int index = 0; index < polyhedra::core::kParameterCount; ++index) {
-    forwardToProcessor(parameterId(index), session_->parameterValue(index));
+tresult PLUGIN_API Vst3Controller::getMidiControllerAssignment(
+    int32 bus, int16 channel, CtrlNumber controller, ParamID& id) {
+  if (bus != 0 || channel < 0 || channel >= 16) return kResultFalse;
+  switch (controller) {
+    case kPitchBend: id = kBendBase + channel; break;
+    case kAfterTouch: id = kPressureBase + channel; break;
+    case kCtrlModWheel: id = kWheel; break;
+    case kCtrlAllNotesOff: id = kAllOff; break;
+    default: return kResultFalse;
   }
-  return EditController::connect(other);
-}
-
-void Vst3Controller::forwardToProcessor(ParamID id, float nativeValue) {
-  if (!processor_) return;
-  IMessage* message = allocateMessage();
-  if (!message) return;
-  message->setMessageID("SetParameter");
-  message->getAttributes()->setInt("id", int64(id));
-  message->getAttributes()->setFloat("value", nativeValue);
-  processor_->notify(message);
-  message->release();
+  return kResultTrue;
 }
 
 tresult PLUGIN_API Vst3Controller::setParamNormalized(ParamID tag, ParamValue value) {
+  if (!session_ || !std::isfinite(value)) return kResultFalse;
+  value = std::clamp(value, 0.0, 1.0);
+  if (tag >= kBendBase && tag <= kAllOff) return EditController::setParamNormalized(tag, value);
   const int index = int(tag);
   if (index < 0 || index >= polyhedra::core::kParameterCount) return kResultFalse;
   const float native = normalizedToNative(index, value);
   session_->setParameterValue(index, native);
-  forwardToProcessor(tag, native);
+  value = nativeToNormalized(index, native);
   const tresult result = EditController::setParamNormalized(tag, value);
   // Host automation awareness: only editor gestures notify the host — state
   // recall and programmatic paths must not re-enter the host (VST3 rule).
@@ -83,11 +89,11 @@ tresult PLUGIN_API Vst3Controller::setParamNormalized(ParamID tag, ParamValue va
 
 void Vst3Controller::applyPatchState(const polyhedra::presets::PatchState& state) {
   for (int index = 0; index < polyhedra::core::kParameterCount; ++index) {
-    const float native = state.values[index];
+    const auto& range = core::kParameterTable[index];
+    const float native = std::clamp(state.values[index], range.min, range.max);
     session_->setParameterValue(index, native);
     const ParamValue normalized = nativeToNormalized(index, native);
     EditController::setParamNormalized(parameterId(index), normalized);
-    forwardToProcessor(parameterId(index), native);
   }
 }
 
@@ -124,6 +130,22 @@ IPlugView* PLUGIN_API Vst3Controller::createView(FIDString name) {
 }
 
 tresult PLUGIN_API Vst3Controller::notify(Vst::IMessage* message) {
+  if (!session_ || !message || !message->getMessageID()) return kResultFalse;
+  if (std::strcmp(message->getMessageID(), "Meter") == 0) {
+    auto* attributes = message->getAttributes();
+    double exciter{}, resonator{};
+    int64 error{};
+    if (!attributes || attributes->getFloat("exciter", exciter) != kResultOk ||
+        attributes->getFloat("resonator", resonator) != kResultOk ||
+        attributes->getInt("error", error) != kResultOk) return kResultFalse;
+    core::MeterSnapshot meter;
+    meter.exciterLevel = float(exciter);
+    meter.resonatorLevel = float(resonator);
+    meter.masterLevel = std::max(meter.exciterLevel, meter.resonatorLevel);
+    meter.error = error != 0;
+    session_->meter().publish(meter);
+    return kResultOk;
+  }
   return EditController::notify(message);
 }
 

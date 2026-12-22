@@ -6,7 +6,8 @@
 #include <cmath>
 
 #include "polyhedra/plugin/Parameters.h"
-#include "pluginterfaces/base/ipluginbase.h"
+#include "polyhedra/platform/Paths.h"
+#include "polyhedra/presets/PortablePreset.h"
 #include "polyhedra/presets/StateCodec.h"
 #include "polyhedra/plugin/Vst3Controller.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
@@ -23,13 +24,15 @@ PresetBrowser::PresetBrowser(std::shared_ptr<plugin::PluginSession> session,
     addAndMakeVisible(*button);
   }
   loadButton_.onClick = [this] { loadSelected(); };
-  saveButton_.onClick = [this] { saveCurrent(); };
+  saveButton_.onClick = [this] { saveCurrent(false); };
   deleteButton_.onClick = [this] { deleteCurrent(); };
-  exportButton_.onClick = [this] { exportCurrent(); };
+  exportButton_.onClick = [this] { saveCurrent(true); };
   importButton_.onClick = [this] { importFile(); };
   addAndMakeVisible(currentName_);
   currentName_.setColour(juce::Label::textColourId, ink::text);
   refresh();
+  setCurrentName("Init", false);
+  deleteButton_.setEnabled(false);
   setSize(980, 40);
 }
 
@@ -71,8 +74,10 @@ void PresetBrowser::resized() {
 
 void PresetBrowser::notifyParameter(int index, float native) {
   if (controller_ && std::isfinite(native)) {
+    controller_->beginGesture();
     controller_->setParamNormalized(plugin::parameterId(index),
                                     plugin::nativeToNormalized(index, native));
+    controller_->endGesture();
   }
 }
 
@@ -88,86 +93,94 @@ void PresetBrowser::loadSelected() {
     session_->setParameterValue(i, state.values[i]);
     notifyParameter(i, state.values[i]);
   }
+  userPreset_ = entry.origin == presets::PresetOrigin::User;
+  deleteButton_.setEnabled(userPreset_);
   setCurrentName(juce::String(entry.name), false);
 }
 
-void PresetBrowser::saveCurrent() {
-  auto* fileChooser = new juce::FileChooser(
-      "Save user preset as...", juce::File(session_->bank().entries().empty()
-                                               ? "~"
-                                               : "~"),
-      "*.phdpreset", true);
-  // Name comes from a modal alert; keep the classic flow: ask for a name.
-  auto apply = [this, fileChooser](const juce::FileChooser&) {
-    const juce::File file = fileChooser->getResult();
-    if (file.getFileName().isEmpty()) {
-      delete fileChooser;
-      return;
-    }
-    presets::PatchState state;
-    for (int i = 0; i < core::kParameterCount; ++i) {
-      state.values[i] = session_->parameterValue(i);
-    }
-    state.name = file.getFileNameWithoutExtension().toStdString();
-    std::string error;
-    const bool ok = session_->bank().saveUser(state.name, state, error);
-    setCurrentName(juce::String(state.name), !ok);
-    refresh();
-    delete fileChooser;
-  };
-  fileChooser->launchAsync(juce::FileBrowserComponent::saveMode |
-                               juce::FileBrowserComponent::canSelectFiles,
-                           apply);
+presets::PatchState PresetBrowser::currentPatch() const {
+  presets::PatchState patch;
+  const auto origin = userPreset_ ? presets::PresetOrigin::User : presets::PresetOrigin::Factory;
+  session_->bank().load(currentPresetName_.toStdString(), origin, patch);
+  if (patch.name.empty()) patch.name = currentPresetName_.toStdString();
+  for (int i = 0; i < core::kParameterCount; ++i)
+    patch.values[i] = session_->parameterValue(i);
+  return patch;
 }
 
-void PresetBrowser::exportCurrent() {
-  auto* fileChooser = new juce::FileChooser(
-      "Export preset", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-      "*.phdpreset", true);
-  auto apply = [this, fileChooser](const juce::FileChooser&) {
-    const juce::File file = fileChooser->getResult();
-    if (file.getFileName().isEmpty()) {
-      delete fileChooser;
+void PresetBrowser::saveCurrent(bool exportFile) {
+  const juce::File bankDirectory(platform::userPresetDirectory());
+  const auto directory = exportFile
+      ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory) : bankDirectory;
+  chooser_ = std::make_unique<juce::FileChooser>(
+      exportFile ? "Export preset" : "Save user preset",
+      directory.getChildFile(currentPresetName_ + ".phdpreset"), "*.phdpreset", true);
+  // Owning the chooser cancels the pending callback when an editor closes.
+  chooser_->launchAsync(juce::FileBrowserComponent::saveMode |
+                            juce::FileBrowserComponent::canSelectFiles |
+                            juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this, exportFile, bankDirectory](const juce::FileChooser& chooser) {
+    const auto file = chooser.getResult();
+    if (file == juce::File{}) return;
+    auto patch = currentPatch();
+    if (!exportFile) patch.name = file.getFileNameWithoutExtension().toStdString();
+    std::string error;
+    if (!exportFile && file.getParentDirectory() == bankDirectory &&
+        file.getFileExtension() == ".phdpreset") {
+      if (session_->bank().saveUser(patch.name, patch, error)) {
+        refresh();
+        setCurrentName(juce::String(patch.name), false);
+        userPreset_ = true;
+        deleteButton_.setEnabled(true);
+      } else {
+        currentName_.setText(error, juce::dontSendNotification);
+      }
       return;
     }
-    std::string error;
-    session_->bank().exportPreset(currentPresetName_.toStdString(),
-                                  file.getFullPathName().toStdString(), error);
-    delete fileChooser;
-  };
-  fileChooser->launchAsync(juce::FileBrowserComponent::saveMode |
-                               juce::FileBrowserComponent::canSelectFiles,
-                           apply);
+    const auto path = file.getFullPathName().toStdString();
+    if (presets::writeContainerFile(path, presets::encodeContainer(patch)) !=
+        presets::PresetError::None)
+      currentName_.setText("Preset write failed", juce::dontSendNotification);
+  });
 }
 
 void PresetBrowser::importFile() {
-  auto* fileChooser = new juce::FileChooser(
+  chooser_ = std::make_unique<juce::FileChooser>(
       "Import preset", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
       "*.phdpreset", true);
-  auto apply = [this, fileChooser](const juce::FileChooser&) {
-    const juce::File file = fileChooser->getResult();
-    if (file.getFileName().isEmpty()) {
-      delete fileChooser;
+  chooser_->launchAsync(juce::FileBrowserComponent::openMode |
+                            juce::FileBrowserComponent::canSelectFiles,
+                        [this](const juce::FileChooser& chooser) {
+    const auto file = chooser.getResult();
+    if (file == juce::File{}) return;
+    std::string imported, error;
+    if (!session_->bank().importPreset(file.getFullPathName().toStdString(), imported, error)) {
+      currentName_.setText(error, juce::dontSendNotification);
       return;
     }
-    std::string imported;
-    std::string error;
-    if (session_->bank().importPreset(file.getFullPathName().toStdString(), imported, error)) {
-      refresh();
-      setCurrentName(juce::String(imported), false);
+    refresh();
+    int id = 1;
+    for (const auto& entry : session_->bank().entries()) {
+      if (entry.origin == presets::PresetOrigin::User && entry.name == imported) {
+        listBox_.setSelectedId(id, juce::sendNotificationSync);
+        break;
+      }
+      ++id;
     }
-    delete fileChooser;
-  };
-  fileChooser->launchAsync(juce::FileBrowserComponent::openMode |
-                               juce::FileBrowserComponent::canSelectFiles,
-                           apply);
+  });
 }
 
 void PresetBrowser::deleteCurrent() {
+  if (!userPreset_) return;
   std::string error;
-  session_->bank().deleteUser(currentPresetName_.toStdString(), error);
+  if (!session_->bank().deleteUser(currentPresetName_.toStdString(), error)) {
+    currentName_.setText(error, juce::dontSendNotification);
+    return;
+  }
   refresh();
-  setCurrentName("Init", false);
+  userPreset_ = false;
+  deleteButton_.setEnabled(false);
+  setCurrentName("Unsaved", true);
 }
 
 }  // namespace polyhedra::ui

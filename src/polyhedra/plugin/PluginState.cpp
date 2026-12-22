@@ -56,7 +56,8 @@ bool decodeHostState(const std::string& bytes, std::string& bodyOut, std::string
   getU32(bytes, offset, headerSize);
   getU32(bytes, offset, bodyVersion);
   getU32(bytes, offset, bodyBytes);
-  if (headerSize != kStateHeaderSize || formatVersion > kStateFormatVersion) {
+  if (headerSize != kStateHeaderSize || formatVersion != kStateFormatVersion ||
+      bodyVersion != kStateFormatVersion) {
     error = "state version unsupported";
     return false;
   }
@@ -64,45 +65,43 @@ bool decodeHostState(const std::string& bytes, std::string& bodyOut, std::string
     error = "state size inconsistent";
     return false;
   }
-  bodyOut = bytes.substr(kStateHeaderSize, bodyBytes);
-  const auto expected = polyhedra::crypto::Sha256::truncate16(bodyOut);
+  const auto body = bytes.substr(kStateHeaderSize, bodyBytes);
+  const auto expected = polyhedra::crypto::Sha256::truncate16(body);
   if (std::memcmp(bytes.data() + kStateHeaderSize + bodyBytes, expected.data(), 16) != 0) {
     error = "state digest mismatch";
     return false;
   }
+  bodyOut = body;
   return true;
 }
 
 bool readStream(Steinberg::IBStream* stream, std::string& bytes) {
   if (!stream) return false;
-  Steinberg::int64 end = 0;
-  if (stream->seek(0, Steinberg::IBStream::kIBSeekEnd, &end) != Steinberg::kResultTrue) {
-    return false;
-  }
-  // Rewind before reading: the END seek leaves the cursor at EOF.
-  Steinberg::int64 zero = 0;
-  if (stream->seek(0, Steinberg::IBStream::kIBSeekSet, &zero) != Steinberg::kResultTrue) {
-    return false;
-  }
-  bytes.resize(size_t(end));
-  Steinberg::int32 read = 0;
-  if (end > 0 &&
-      stream->read(bytes.data(), Steinberg::int32(end), &read) != Steinberg::kResultTrue) {
-    return false;
-  }
-  bytes.resize(size_t(read));
+  // Seek-end can report backing buffer capacity (SDK BufferStream). Read only
+  // the framed state, never allocate based on the backing stream size.
+  stream->seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+  auto readExact = [&](char* data, Steinberg::int32 size) {
+    Steinberg::int32 count = 0;
+    return stream->read(data, size, &count) == Steinberg::kResultTrue && count == size;
+  };
+  std::string frame(kStateHeaderSize, '\0');
+  if (!readExact(frame.data(), kStateHeaderSize) ||
+      std::memcmp(frame.data(), kMagic, sizeof(kMagic)) != 0) return false;
+  size_t offset = kStateHeaderSize - 4;
+  uint32_t bodyBytes{};
+  if (!getU32(frame, offset, bodyBytes) || bodyBytes > 1024 * 1024) return false;
+  frame.resize(kStateHeaderSize + bodyBytes + 16);
+  if (!readExact(frame.data() + kStateHeaderSize, Steinberg::int32(bodyBytes + 16))) return false;
+  bytes.swap(frame);
   return true;
 }
 
 bool writeStream(Steinberg::IBStream* stream, const std::string& bytes) {
-  if (!stream) return false;
-  Steinberg::int32 written = 0;
-  if (!bytes.empty() &&
-      stream->write(const_cast<char*>(bytes.data()), Steinberg::int32(bytes.size()), &written) !=
-          Steinberg::kResultTrue) {
-    return false;
-  }
-  return true;
+  if (!stream || bytes.size() > INT32_MAX) return false;
+  Steinberg::int32 written{};
+  const auto size = Steinberg::int32(bytes.size());
+  return stream->write(const_cast<char*>(bytes.data()), size, &written) == Steinberg::kResultTrue &&
+         written == size;
 }
 
 }  // namespace polyhedra::plugin

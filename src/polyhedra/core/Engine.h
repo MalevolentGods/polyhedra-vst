@@ -28,6 +28,8 @@ class Engine {
 
   explicit Engine(const EngineConfig& config);
   ~Engine();
+  Engine(const Engine&) = delete;
+  Engine& operator=(const Engine&) = delete;
 
   void setParameter(int id, float nativeValue);
   float parameter(int id) const;
@@ -38,6 +40,10 @@ class Engine {
 
   MeterSnapshot meter() const;
 
+  // A host reconfiguration keeps the current voices, envelopes and reverb.
+  void setSampleRate(double sampleRate);
+  // Also accepts pre-roll events when the host provides no audio buffers.
+  void dispatch(const VoiceEvent& event);
   void panic();
   void noteResets();
 

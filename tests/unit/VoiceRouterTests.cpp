@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // T013: MIDI -> voice routing (contracts/midi-mapping.md; data-model.md Voice).
 #include "TestHarness.h"
+#include <vector>
 
 #include <algorithm>
 #include <cmath>
@@ -88,5 +89,48 @@ int main() {
     REQUIRE(std::fabs(router.strengthFor(0) - 0.1f) < 1e-6f);
   });
 
+  failures += polyhedra::test::run("all notes off clears the mono legato history", [] {
+    VoiceRouter router;
+    router.configure(1, MpeMode::Off, 2, 0.8f, 1, 0);
+    VoiceEvent events[]{noteOn(0, 55, 0.7f), {VoiceEvent::Kind::AllNotesOff, 0, 0, 0},
+                        noteOn(0, 67, 0.8f), noteOff(0, 67)};
+    router.process(events, 4);
+    REQUIRE(!router.voice(0).gate);
+  });
+  failures += polyhedra::test::run("mono legato restores channel and velocity", [] {
+    VoiceRouter router;
+    router.configure(1, MpeMode::Auto, 2, 0.8f, 1, 0);
+    VoiceEvent events[]{noteOn(0, 55, 0.4f), noteOn(1, 67, 0.9f), noteOff(1, 67)};
+    router.process(events, 3);
+    REQUIRE(router.voice(0).channel == 0);
+    REQUIRE(router.voice(0).velocityGain == 0.4f);
+  });
+  failures += polyhedra::test::run("disabling MPE and resetting always restore shared mode", [] {
+    VoiceRouter router;
+    VoiceEvent events[]{noteOn(0, 60, 0.8f), noteOn(1, 61, 0.8f)};
+    router.process(events, 2);
+    REQUIRE(router.perNote());
+    router.configure(4, MpeMode::Off, 2, 0.8f, 1, 0);
+    REQUIRE(!router.perNote());
+    router.noteResets();
+    REQUIRE(!router.perNote());
+    REQUIRE(!router.voice(0).active);
+  });
+  failures += polyhedra::test::run("mono MPE restores held expression on legato return", [] {
+    VoiceRouter router;
+    router.configure(1, MpeMode::Auto, 2, 0.8f, 1, 0);
+    VoiceEvent events[]{noteOn(0, 55, 0.4f), {VoiceEvent::Kind::Bend, 0, 0, -1},
+                        noteOn(1, 67, 0.9f), {VoiceEvent::Kind::Bend, 1, 0, 1},
+                        noteOff(1, 67)};
+    router.process(events, 5);
+    REQUIRE(router.voice(0).bendOffset == -1);
+  });
+  failures += polyhedra::test::run("MPE retains channel expression before a new note", [] {
+    VoiceRouter router;
+    VoiceEvent events[]{noteOn(0, 55, 0.4f), noteOn(1, 67, 0.9f),
+                        {VoiceEvent::Kind::Bend, 2, 0, 1}, noteOn(2, 72, 0.8f)};
+    router.process(events, 4);
+    REQUIRE(router.voice(2).bendOffset == 1);
+  });
   return failures == 0 ? 0 : 1;
 }

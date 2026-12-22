@@ -1,32 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// VST3 event translation (contracts/midi-mapping.md): event list -> VoiceEvents
-// with sample-accurate positions; bend range from parameter 33; CC1 -> mod
-// wheel; CC123 -> all notes off; MPE channels pass through untouched.
 #pragma once
-#include <vector>
+
+#include <array>
+#include <span>
 
 #include "polyhedra/core/VoiceRouter.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
 
 namespace polyhedra::plugin {
 
-// The shell-side event collector; the processor fills it from the host event
-// list each block. Events are kept sorted by position.
+// Hidden host-only MIDI assignments, outside the serialized registry.
+inline constexpr int kBendBase = 1000;
+inline constexpr int kPressureBase = kBendBase + 16;
+inline constexpr int kWheel = kPressureBase + 16;
+inline constexpr int kAllOff = kWheel + 1;
+
+// Combine automation and MIDI in timestamp order, preserving host order for
+// simultaneous events. A negative parameter ID denotes a regular voice event.
+struct InputChange {
+  core::VoiceEvent event;
+  int parameter{-1};
+  int order{};
+};
+
 class MidiInput {
  public:
-  void reset();
-  // Translate one host event. bendRange in semitones (parameter 33).
-  void noteOn(int channel, int pitch, float velocity, int position);
-  void noteOff(int channel, int pitch, int position);
-  void pressure(int channel, float normalized, int position);
-  void bend(int channel, int lsbMsb14Bit, float bendRange, int position);
-  void modWheel(float normalized, int position);
-  void allNotesOff(int position);
-  void controlChange(int controller, float normalized, int position);
-
-  std::vector<polyhedra::core::VoiceEvent> take();
+  std::span<const InputChange> collect(Steinberg::Vst::ProcessData& data);
 
  private:
-  std::vector<polyhedra::core::VoiceEvent> events_;
+  static constexpr int kCapacity = 4096;
+  std::array<InputChange, kCapacity> changes_{};
 };
 
 }  // namespace polyhedra::plugin

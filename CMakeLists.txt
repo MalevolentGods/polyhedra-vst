@@ -24,6 +24,8 @@ else()
 endif()
 
 include(cmake/Vst3Sdk.cmake)
+# The SDK uses platform-specific packing pragmas in its public interfaces.
+include_directories(SYSTEM "${SDK_ROOT}")
 add_subdirectory(third_party/JUCE EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------------------
@@ -45,11 +47,34 @@ set(ELEMENTS_DSP_SOURCES
 set(ELEMENTS_RESOURCES_SOURCES
   "${ELEMENTS_DIR}/resources.cc")
 set(STMLIB_SOURCES
-  "${POLYHEDRA_STMLIB_DIR}/stmlib/dsp/units.cc"
-  "${POLYHEDRA_STMLIB_DIR}/stmlib/utils/random.cc")
+  "${POLYHEDRA_STMLIB_DIR}/stmlib/dsp/units.cc")
 
+# Firmware assumes one global noise source. Keep its algorithm unchanged and
+# isolate the working seed per audio thread. Engine saves it per instance.
+function(polyhedra_adapter root header original replacement)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/${header}")
+  file(READ "${root}/${header}" source)
+  string(REPLACE "${original}" "${replacement}" adapted "${source}")
+  if(adapted STREQUAL source)
+    message(FATAL_ERROR "${header} changed, review the host adapter")
+  endif()
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/adapter/${header}"
+    CONTENT "${adapted}" @ONLY)
+endfunction()
+
+polyhedra_adapter("${POLYHEDRA_STMLIB_DIR}" stmlib/utils/random.h
+  "static uint32_t rng_state_;" "static inline thread_local uint32_t rng_state_ = 0x21;")
+# Negative FM phase offsets must truncate to signed integers before the
+# defined modulo-2^32 conversion. Direct float-to-unsigned conversion is UB.
+polyhedra_adapter("${POLYHEDRA_ELEMENTS_DIR}" elements/dsp/ominous_voice.h
+  "static_cast<uint32_t>(fm * 2147483648.0f)"
+  "static_cast<uint32_t>(static_cast<int64_t>(fm * 2147483648.0f))")
+
+set_source_files_properties("${ELEMENTS_DIR}/dsp/ominous_voice.cc"
+  PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/adapter/elements/dsp/ominous_voice.h")
 add_library(elements_pristine STATIC ${ELEMENTS_DSP_SOURCES} ${ELEMENTS_RESOURCES_SOURCES} ${STMLIB_SOURCES})
 target_include_directories(elements_pristine PUBLIC
+  "${CMAKE_CURRENT_BINARY_DIR}/adapter"
   "${POLYHEDRA_ELEMENTS_DIR}" "${POLYHEDRA_STMLIB_DIR}")
 # Family convention (MARBLS): pristine DSP compiles with TEST=1 so stmlib's
 # firmware-only ARM inline asm is bypassed in favor of its pure-C++ paths.
@@ -87,6 +112,9 @@ if(APPLE)
 else()
   target_sources(polyhedra_ui PRIVATE src/polyhedra/ui/WindowsView.cpp)
   if(MSVC)
+    set_source_files_properties(
+      "${POLYHEDRA_JUCE_DIR}/modules/juce_events/juce_events.cpp"
+      PROPERTIES COMPILE_OPTIONS "/clang:-Wno-cast-function-type-mismatch")
     set_source_files_properties(
       "${POLYHEDRA_JUCE_DIR}/modules/juce_graphics/juce_graphics_Harfbuzz.cpp"
       PROPERTIES COMPILE_OPTIONS "/FI${PROJECT_SOURCE_DIR}/src/polyhedra/ui/WindowsHarfbuzzMath.h")
@@ -149,6 +177,8 @@ polyhedra_warnings(Polyhedra)
 # in one process would otherwise share the glyph cache and crash).
 if(APPLE)
   target_compile_options(polyhedra_ui PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
+  set_property(TARGET Polyhedra APPEND PROPERTY LINK_DEPENDS
+    "${PROJECT_SOURCE_DIR}/cmake/PolyhedraExports.map")
   target_link_options(Polyhedra PRIVATE "-Wl,-exported_symbols_list,${PROJECT_SOURCE_DIR}/cmake/PolyhedraExports.map")
   target_compile_options(polyhedra_core PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
   target_compile_options(polyhedra_vst3_lib PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)

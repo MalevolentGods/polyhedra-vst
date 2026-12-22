@@ -40,3 +40,12 @@ polyhedra_suite(VoiceStealTests unit/VoiceStealTests.cpp)
 
 # User Story 5 (Phase 7)
 polyhedra_suite(EditorLayoutTests unit/EditorLayoutTests.cpp)
+
+polyhedra_suite(ProcessorTests integration/ProcessorTests.cpp)
+target_link_libraries(ProcessorTests PRIVATE polyhedra_vst3_lib sdk_hosting)
+polyhedra_suite(EditorTests integration/EditorTests.cpp)
+target_link_libraries(EditorTests PRIVATE polyhedra_vst3_lib)
+polyhedra_suite(ModuleTests integration/ModuleTests.cpp)
+target_link_libraries(ModuleTests PRIVATE sdk_hosting)
+target_compile_definitions(ModuleTests PRIVATE POLYHEDRA_BUNDLE="${CMAKE_BINARY_DIR}/Polyhedra.vst3")
+add_dependencies(ModuleTests Polyhedra)

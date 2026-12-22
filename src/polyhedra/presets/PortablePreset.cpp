@@ -5,6 +5,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "polyhedra/presets/Sha256.h"
 
@@ -48,7 +54,7 @@ std::string encodeContainer(const PatchState& state) {
 }
 
 PresetError decodeContainer(const std::string& bytes, PortablePreset& out) {
-  if (bytes.size() < kPresetHeaderBytes) return PresetError::Malformed;
+  if (bytes.size() < kPresetHeaderBytes + 16) return PresetError::Malformed;
   if (std::memcmp(bytes.data(), kMagic, sizeof(kMagic)) != 0) return PresetError::Malformed;
   size_t offset = sizeof(kMagic);
   uint32_t formatVersion = 0, headerSize = 0, bodyVersion = 0, bodyBytes = 0;
@@ -56,50 +62,68 @@ PresetError decodeContainer(const std::string& bytes, PortablePreset& out) {
   getU32(bytes, offset, headerSize);
   getU32(bytes, offset, bodyVersion);
   getU32(bytes, offset, bodyBytes);
-  if (headerSize != 24) return PresetError::Malformed;
-  if (formatVersion > kPresetFormatVersion) return PresetError::Unsupported;
+  if (headerSize != kPresetHeaderBytes || !formatVersion || !bodyVersion) return PresetError::Malformed;
+  if (formatVersion > kPresetFormatVersion || bodyVersion > kPatchSchemaVersion) return PresetError::Unsupported;
   if (size_t(bodyBytes) != bytes.size() - headerSize - 16) return PresetError::Malformed;
   const std::string body = bytes.substr(headerSize + 16, bodyBytes);
   const auto expected = crypto::Sha256::truncate16(body);
   if (std::memcmp(bytes.data() + offset, expected.data(), 16) != 0) {
     return PresetError::HashMismatch;
   }
-  out.rawBody = body;
+  PatchState patch;
   std::string error;
-  if (!decode(body, out.state, error)) {
+  if (!decode(body, patch, error)) {
     if (error.find("unsupported") != std::string::npos) return PresetError::Unsupported;
     return PresetError::Malformed;
   }
+  if (patch.schemaVersion != bodyVersion) return PresetError::Malformed;
+  out.state = std::move(patch);
+  out.rawBody = body;
   return PresetError::None;
 }
 
-PresetError writeContainerFile(const std::string& path, const std::string& bytes) {
+PresetError writeContainerFile(const std::string& path, const std::string& bytes, bool replace) {
   namespace fs = std::filesystem;
   try {
     const fs::path target(path);
-    const fs::path temporary = target.string() + ".tmp";
-    {
-      std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-      if (!stream) return PresetError::Io;
-      stream.write(bytes.data(), std::streamsize(bytes.size()));
-      stream.flush();
-      if (!stream) return PresetError::Io;
-    }
-    // Durability: sync the temp file, then atomic rename.
+    auto temporary = target;
+    temporary += "." + std::to_string(std::random_device{}()) + ".tmp";
+    // Exclusive creation avoids trampling an unrelated file or a concurrent save.
+#if defined(_WIN32)
+    auto* file = _wfopen(temporary.c_str(), L"wbx");
+#else
+    auto* file = std::fopen(temporary.c_str(), "wbx");
+#endif
+    if (!file) return PresetError::Io;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size() &&
+              std::fflush(file) == 0;
+#if defined(_WIN32)
+    if (ok) ok = _commit(_fileno(file)) == 0;
+#else
+    if (ok) ok = fsync(fileno(file)) == 0;
+#endif
+    if (std::fclose(file) != 0) ok = false;
     std::error_code error;
-    fs::rename(temporary, target, error);
-    if (error) return PresetError::Io;
-    return PresetError::None;
+    if (ok) {
+      if (replace) fs::rename(temporary, target, error);
+      else fs::create_hard_link(temporary, target, error);
+      ok = !error;
+    }
+    if (!replace || !ok) fs::remove(temporary, error);
+    return ok ? PresetError::None : PresetError::Io;
   } catch (...) {
     return PresetError::Io;
   }
 }
 
 PresetError readContainerFile(const std::string& path, std::string& bytes) {
-  std::ifstream stream(path, std::ios::binary);
+  std::ifstream stream(path, std::ios::binary | std::ios::ate);
   if (!stream) return PresetError::Io;
-  bytes.assign(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-  return bytes.empty() ? PresetError::Malformed : PresetError::None;
+  const auto length = stream.tellg();
+  if (length <= 0 || length > 1024 * 1024) return PresetError::Malformed;
+  bytes.resize(size_t(length));
+  stream.seekg(0);
+  return stream.read(bytes.data(), length) ? PresetError::None : PresetError::Io;
 }
 
 }  // namespace polyhedra::presets

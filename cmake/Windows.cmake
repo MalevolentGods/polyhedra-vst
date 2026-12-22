@@ -14,7 +14,7 @@ else()
   message(FATAL_ERROR "Use the Windows x64 preset in an x64 developer shell")
 endif()
 set(JUCE_MODULES_ONLY ON CACHE BOOL "Build JUCE modules without juceaide")
-add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+add_compile_definitions(_USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS NOMINMAX= WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=_WIN32_WINNT_WIN10)
 
 # Warnings-as-errors is applied per first-party target (polyhedra_warnings
 # in the root CMakeLists); pristine third-party code compiles without it.

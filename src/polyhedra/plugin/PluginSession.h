@@ -14,7 +14,9 @@ namespace polyhedra::plugin {
 
 class PluginSession {
  public:
-  std::atomic<float>& parameterValue(int index) { return parameterValues_[index]; }
+  PluginSession() {
+    for (const auto& info : core::kParameterTable) setParameterValue(info.id, info.def);
+  }
   float parameterValue(int index) const { return parameterValues_[index].load(std::memory_order_relaxed); }
   void setParameterValue(int index, float native) {
     parameterValues_[index].store(native, std::memory_order_relaxed);

@@ -109,5 +109,24 @@ int main() {
     }
   });
 
+  failures += polyhedra::test::run("alternate oscillator pitch tracks host rate", [] {
+    auto render = [](double rate, int pitch) {
+      Engine engine({rate, 512, 1, 1});
+      VoiceEvent note{VoiceEvent::Kind::NoteOn, 0, pitch, 0.8f};
+      std::vector<float> samples(1024);
+      engine.render(&note, 1, samples.data(), 512);
+      return samples;
+    };
+    // An octave higher at twice the rate has identical cycles per sample.
+    REQUIRE(render(32000, 60) == render(64000, 72));
+  });
+  failures += polyhedra::test::run("alternate mode remains finite at full bow level", [] {
+    Engine engine({48000, 127, 1, 1});
+    engine.setParameter(kBowLevel, 1.0f);
+    VoiceEvent note{VoiceEvent::Kind::NoteOn, 0, 60, 0.8f};
+    float samples[254]{};
+    engine.render(&note, 1, samples, 127);
+    for (float sample : samples) REQUIRE(std::isfinite(sample));
+  });
   return failures == 0 ? 0 : 1;
 }

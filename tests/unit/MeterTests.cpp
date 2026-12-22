@@ -30,16 +30,16 @@ int main() {
   });
   failures += polyhedra::test::run("rapid publication never tears a copy", [] {
     Meter meter;
-    std::thread writer([&meter] {
-      for (int i = 0; i < 20000; ++i) {
+    std::jthread writer([&meter] {
+      for (int i = 0; i < 250000; ++i) {
         MeterSnapshot snapshot;
-        snapshot.masterLevel = i % 2 == 0 ? 1.0f : 0.0f;
+        snapshot.masterLevel = float(i) / 250000.0f;
         snapshot.exciterLevel = snapshot.masterLevel;
         snapshot.resonatorLevel = snapshot.masterLevel;
         meter.publish(snapshot);
       }
     });
-    for (int i = 0; i < 20000; ++i) {
+    for (int i = 0; i < 250000; ++i) {
       const MeterSnapshot read = meter.latest();
       REQUIRE(read.masterLevel == read.exciterLevel);
       REQUIRE(read.exciterLevel == read.resonatorLevel);

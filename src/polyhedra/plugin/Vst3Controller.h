@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // VST3 edit controller (FR-005, FR-019): exposes the 38 frozen registry
-// parameters, mirrors editor gestures to the processor over the component
-// connection, and serializes controller state.
+// parameters, reports editor gestures through the host, and serializes controller state.
 #pragma once
 #include <memory>
 
@@ -16,7 +15,8 @@ class Parameter;
 
 namespace polyhedra::plugin {
 
-class Vst3Controller final : public Steinberg::Vst::EditController {
+class Vst3Controller final : public Steinberg::Vst::EditController,
+                             public Steinberg::Vst::IMidiMapping {
  public:
   static Steinberg::FUnknown* create(void*);
 
@@ -31,7 +31,9 @@ class Vst3Controller final : public Steinberg::Vst::EditController {
   Steinberg::tresult PLUGIN_API setParamNormalized(Steinberg::Vst::ParamID tag,
                                                    Steinberg::Vst::ParamValue value) override;
   Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString name) override;
-  Steinberg::tresult PLUGIN_API connect(Steinberg::Vst::IConnectionPoint* other) override;
+  Steinberg::tresult PLUGIN_API getMidiControllerAssignment(
+      Steinberg::int32 bus, Steinberg::int16 channel, Steinberg::Vst::CtrlNumber controller,
+      Steinberg::Vst::ParamID& id) override;
   Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) override;
 
   std::shared_ptr<PluginSession> session() const { return session_; }
@@ -42,15 +44,14 @@ class Vst3Controller final : public Steinberg::Vst::EditController {
   void endGesture() { if (gestureDepth_ > 0) gestureDepth_--; }
 
   DEFINE_INTERFACES
+    DEF_INTERFACE(Steinberg::Vst::IMidiMapping)
   END_DEFINE_INTERFACES(Steinberg::Vst::EditController)
   REFCOUNT_METHODS(Steinberg::Vst::EditController)
 
  private:
-  void forwardToProcessor(Steinberg::Vst::ParamID id, float nativeValue);
   int gestureDepth_{0};
 
   std::shared_ptr<PluginSession> session_;
-  Steinberg::Vst::IConnectionPoint* processor_{nullptr};
 };
 
 }  // namespace polyhedra::plugin

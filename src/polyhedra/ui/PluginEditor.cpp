@@ -12,7 +12,6 @@ namespace polyhedra::ui {
 PluginEditor::PluginEditor(std::shared_ptr<plugin::PluginSession> session,
                            Steinberg::Vst::IEditController* controller)
     : session_(std::move(session)),
-      controller_(controller),
       controllerConcrete_(dynamic_cast<plugin::Vst3Controller*>(controller)),
       browser_(session_, controllerConcrete_, this) {
   setLookAndFeel(&style_);
@@ -20,13 +19,7 @@ PluginEditor::PluginEditor(std::shared_ptr<plugin::PluginSession> session,
   addAndMakeVisible(emblem_);
   addAndMakeVisible(panicButton_);
   panicButton_.onClick = [this] {
-    // FR-015: immediate all-voice silence. Routed as a temporary "message"
-    // through a reserved high id: the processor handles it via session flag.
-    // (Engine::panic is invoked by the processor on CC123 / editor action.)
-    // The controller forwards value 1 on a virtual parameter slot.
-    if (controller_) {
-      controller_->setParamNormalized(plugin::parameterId(core::kEngineMode) + 100, 1.0);
-    }
+    if (controllerConcrete_) controllerConcrete_->sendMessageID("Panic");
   };
 
   const std::vector<int> exciterIds = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14};
@@ -54,7 +47,11 @@ PluginEditor::PluginEditor(std::shared_ptr<plugin::PluginSession> session,
     knob.setValue(session_->parameterValue(id), juce::dontSendNotification);
     knob.onValueChange = [this, id, &knob] { notifyParameter(id, float(knob.getValue())); };
     addAndMakeVisible(knob);
-    performanceLabels_[i].setText(plugin::parameterTitle(id), juce::dontSendNotification);
+    static constexpr const char* labels[] = {
+        "Polyphony", "Engine Mode", "Bend Range", "Velocity Depth",
+        "Pressure Depth", "Mod Wheel", "MPE Mode"};
+    performanceLabels_[i].setText(labels[i], juce::dontSendNotification);
+    performanceLabels_[i].setFont(juce::FontOptions(11.0f));
     performanceLabels_[i].setColour(juce::Label::textColourId, ink::muted);
     performanceLabels_[i].setJustificationType(juce::Justification::centred);
     addAndMakeVisible(performanceLabels_[i]);
@@ -64,6 +61,7 @@ PluginEditor::PluginEditor(std::shared_ptr<plugin::PluginSession> session,
   polyphonyReadout_.setJustificationType(juce::Justification::centredLeft);
 
   setSize(1000, 700);
+  timerCallback();
   startTimerHz(30);
 }
 
@@ -93,10 +91,14 @@ void PluginEditor::buildSection(Section& section, const juce::String& title,
     knob->onValueChange = [this, id, raw = knob.get()] { notifyParameter(id, float(raw->getValue())); };
     addAndMakeVisible(*knob);
     auto label = std::make_unique<juce::Label>();
-    label->setText(plugin::parameterTitle(id), juce::dontSendNotification);
+    auto caption = juce::String(plugin::parameterTitle(id));
+    if (id == core::kBowTimbreDepth) caption = "Bow T. Depth";
+    if (caption.startsWith("Resonator ") || caption.startsWith("Exciter "))
+      caption = caption.fromFirstOccurrenceOf(" ", false, false);
+    label->setText(caption, juce::dontSendNotification);
     label->setColour(juce::Label::textColourId, ink::muted);
     label->setJustificationType(juce::Justification::centred);
-    label->setFont(juce::FontOptions(9.5f));
+    label->setFont(juce::FontOptions(11.0f));
     addAndMakeVisible(*label);
     section.knobs.push_back(std::move(knob));
     section.labels.push_back(std::move(label));
@@ -132,12 +134,14 @@ void PluginEditor::timerCallback() {
   for (int i = 0; i < 7; ++i) update(performanceKnobs_[i], core::kPolyphony + i);
 
   // Metering -> emblem activity (FR-014).
+  if (controllerConcrete_) controllerConcrete_->sendMessageID("RequestMeter");
   const auto snapshot = session_->meter().latest();
   emblem_.setActivity({snapshot.exciterLevel, snapshot.resonatorLevel, snapshot.masterLevel},
                       true);
-  polyphonyReadout_.setText(juce::String(int(session_->parameterValue(core::kPolyphony))) +
-                                " voices  ·  MPE " +
-                                (snapshot.error ? "!" : ""),
+  const int voices = int(session_->parameterValue(core::kPolyphony));
+  const auto mpe = plugin::nativeDisplay(core::kMpeMode, session_->parameterValue(core::kMpeMode));
+  polyphonyReadout_.setText(juce::String(voices) + (voices == 1 ? " voice" : " voices") +
+                                "  ·  MPE " + juce::String(mpe) + (snapshot.error ? " !" : ""),
                             juce::dontSendNotification);
 }
 
@@ -152,56 +156,49 @@ void PluginEditor::resized() {
   browser_.setBounds(bounds.removeFromTop(44));
   bounds.removeFromTop(6);
 
-  // Right rail: emblem + performance strip.
-  auto rightRail = bounds.removeFromRight(210);
-  emblem_.setBounds(rightRail.removeFromTop(rightRail.getHeight() * 0.45f).reduced(10));
-  auto performance = rightRail.reduced(8);
-  const int knobSize = (performance.getHeight() - 10) / 2;
-  int x = performance.getX();
+  auto rail = bounds.removeFromRight(218).reduced(6);
+  auto footer = rail.removeFromBottom(36);
+  panicButton_.setBounds(footer.removeFromRight(66).reduced(2, 4));
+  polyphonyReadout_.setBounds(footer);
+  polyphonyReadout_.setFont(juce::FontOptions(12.0f));
+  emblem_.setBounds(rail.removeFromTop(rail.getHeight() / 3).reduced(8));
+  const int rowHeight = rail.getHeight() / 3;
   for (int i = 0; i < 7; ++i) {
-    const int width = performance.getWidth() / 4;
-    performanceKnobs_[i].setBounds(x, performance.getY(), width, knobSize);
-    performanceLabels_[i].setBounds(x, performance.getY() + knobSize, width, 18);
-    x += width;
+    const int row = i < 3 ? 0 : (i < 5 ? 1 : 2);
+    const int col = row == 0 ? i : (i - 3) % 2;
+    const int width = rail.getWidth() / (row == 0 ? 3 : 2);
+    auto cell = juce::Rectangle<int>(rail.getX() + col * width,
+                                     rail.getY() + row * rowHeight, width, rowHeight);
+    const int size = std::min({56, width - 6, rowHeight - 22});
+    cell = cell.withSizeKeepingCentre(width, size + 18);
+    performanceLabels_[i].setBounds(cell.removeFromBottom(18));
+    performanceKnobs_[i].setBounds(cell.withSizeKeepingCentre(size, size));
   }
-  polyphonyReadout_.setBounds(performance.getX(), performance.getBottom() - 20,
-                              performance.getWidth(), 18);
-  panicButton_.setBounds(rightRail.removeFromBottom(34).removeFromLeft(90).reduced(4, 4));
 
-  // Section grid: 2x2 on wide, stacked when narrow.
-  const bool twoColumns = bounds.getWidth() >= 900;
-  auto sectionBounds = bounds;
-  for (int i = 0; i < 4; ++i) {
-    auto& section = sections_[i];
-    const int columns = twoColumns ? 2 : 1;
-    const int rows = twoColumns ? 2 : 4;
-    const int cellWidth = sectionBounds.getWidth() / columns;
-    const int cellHeight = sectionBounds.getHeight() / rows;
-    const int column = twoColumns ? i % 2 : 0;
-    const int row = twoColumns ? i / 2 : i;
-    auto cell = sectionBounds.withX(sectionBounds.getX() + column * cellWidth)
-                    .withY(sectionBounds.getY() + row * cellHeight)
-                    .withWidth(cellWidth)
-                    .withHeight(cellHeight)
-                    .reduced(6);
-    section.panel.setBounds(cell.removeFromTop(42));
-    const int knobCount = int(section.knobs.size());
-    const int perRow = std::max(3, std::min(knobCount, cell.getWidth() / 64));
-    const int knobRows = (knobCount + perRow - 1) / perRow;
-    const int knobSize = std::min(64, (cell.getHeight() - knobRows * 16) / std::max(1, knobRows));
-    int x = cell.getX();
-    int y = cell.getY() + 4;
-    for (int k = 0; k < knobCount; ++k) {
-      if (k > 0 && k % perRow == 0) {
-        x = cell.getX();
-        y += knobSize + 16;
-      }
-      const int width = cell.getWidth() / perRow;
-      section.knobs[size_t(k)]->setBounds(x + (width - knobSize) / 2, y, knobSize, knobSize);
-      section.labels[size_t(k)]->setBounds(x, y + knobSize, width, 14);
-      x += width;
+  // Give the two dense sections two rows each. The lower controls share
+  // one row, so the knobs stay usable even in a wide, short window.
+  const auto sectionLayout = [](Section& section, juce::Rectangle<int> cell, int columns) {
+    cell.reduce(6, 4);
+    section.panel.setBounds(cell.removeFromTop(38));
+    const int n = int(section.knobs.size());
+    const int rows = (n + columns - 1) / columns;
+    const int height = cell.getHeight() / rows;
+    for (int i = 0; i < n; ++i) {
+      const int row = i / columns;
+      const int width = cell.getWidth() / std::min(columns, n - row * columns);
+      const int size = std::min({68, width - 4, height - 19});
+      auto slot = juce::Rectangle<int>(cell.getX() + (i % columns) * width,
+                                       cell.getY() + row * height, width, height);
+      slot = slot.withSizeKeepingCentre(width, size + 16);
+      section.labels[size_t(i)]->setBounds(slot.removeFromBottom(16));
+      section.knobs[size_t(i)]->setBounds(slot.withSizeKeepingCentre(size, size));
     }
-  }
+  };
+  const int row = (bounds.getHeight() - 3 * 46) / 5;
+  sectionLayout(sections_[0], bounds.removeFromTop(46 + 2 * row), 8);
+  sectionLayout(sections_[1], bounds.removeFromTop(46 + 2 * row), 5);
+  sectionLayout(sections_[2], bounds.removeFromLeft(bounds.getWidth() / 3), 2);
+  sectionLayout(sections_[3], bounds, 4);
 }
 
 }  // namespace polyhedra::ui

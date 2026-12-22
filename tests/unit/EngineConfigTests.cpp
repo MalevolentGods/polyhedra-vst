@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include <cmath>
 // T008: EngineConfig clamping per contracts/engine-adapter.md rule 5.
 #include "TestHarness.h"
 #include "polyhedra/core/Engine.h"
@@ -64,6 +65,44 @@ int main() {
     // Panic clears the resonator tail (the note's contribution). The idle
     // exciter feed at default settings matches the module's idle floor.
     REQUIRE(peakAfter < peak / 2.0f);  // the sounding note is gone
+  });
+  failures += polyhedra::test::run("non-finite controls leave the last good patch intact", [] {
+    Engine engine({});
+    engine.setParameter(kBowLevel, NAN);
+    REQUIRE(engine.parameter(kBowLevel) == kParameterTable[kBowLevel].def);
+  });
+  failures += polyhedra::test::run("events in the last partial block are never lost", [] {
+    Engine engine({48000, 32, 1, 1});
+    VoiceEvent event{VoiceEvent::Kind::NoteOn, 0, 60, 0.8f, 30};
+    float samples[62]{};
+    engine.render(&event, 1, samples, 31);
+    REQUIRE(engine.meter().voiceActive[0]);
+    event.kind = VoiceEvent::Kind::NoteOff;
+    engine.render(&event, 1, samples, 31);
+    REQUIRE(!engine.meter().voiceActive[0]);
+  });
+  failures += polyhedra::test::run("alternate panic also clears the meters", [] {
+    Engine engine({48000, 32, 1, 1});
+    VoiceEvent event{VoiceEvent::Kind::NoteOn, 0, 60, 0.8f};
+    float samples[64]{};
+    engine.render(&event, 1, samples, 32);
+    engine.panic();
+    engine.render(nullptr, 0, samples, 32);
+    REQUIRE(engine.meter().masterLevel == 0);
+  });
+  failures += polyhedra::test::run("a fresh attack after panic contains no previous voice", [] {
+    for (int mode : {0, 1}) {
+      Engine engine({48000, 512, 1, mode}), fresh({48000, 512, 1, mode});
+      VoiceEvent note{VoiceEvent::Kind::NoteOn, 0, 48, 0.8f};
+      float samples[1024]{}, expected[1024]{};
+      engine.render(&note, 1, samples, 512);
+      engine.panic();
+      engine.render(nullptr, 0, samples, 512);
+      note.note = 72;
+      engine.render(&note, 1, samples, 512);
+      fresh.render(&note, 1, expected, 512);
+      REQUIRE(std::equal(std::begin(samples), std::end(samples), std::begin(expected)));
+    }
   });
   return failures == 0 ? 0 : 1;
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "polyhedra/presets/StateCodec.h"
 
+#include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace polyhedra::presets {
 namespace {
@@ -84,15 +86,20 @@ bool decode(const std::string& bytes, PatchState& out, std::string& error) {
     error = "unexpected parameter count";
     return false;
   }
-  out.schemaVersion = version;
+  PatchState patch;
+  patch.schemaVersion = version;
   for (int i = 0; i < polyhedra::core::kParameterCount; ++i) {
-    if (!getF32(bytes, offset, out.values[i])) {
+    if (!getF32(bytes, offset, patch.values[i])) {
       error = "truncated parameter block";
       return false;
     }
+    if (!std::isfinite(patch.values[i])) {
+      error = "invalid parameter value";
+      return false;
+    }
   }
-  if (!getString(bytes, offset, out.name) || !getString(bytes, offset, out.category) ||
-      !getString(bytes, offset, out.author) || !getString(bytes, offset, out.notes)) {
+  if (!getString(bytes, offset, patch.name) || !getString(bytes, offset, patch.category) ||
+      !getString(bytes, offset, patch.author) || !getString(bytes, offset, patch.notes)) {
     error = "truncated metadata block";
     return false;
   }
@@ -101,6 +108,7 @@ bool decode(const std::string& bytes, PatchState& out, std::string& error) {
     error = "missing ui block size";
     return false;
   }
+  out = std::move(patch);
   // Trailing ui block is best-effort; unknown extra bytes are skipped.
   return true;
 }

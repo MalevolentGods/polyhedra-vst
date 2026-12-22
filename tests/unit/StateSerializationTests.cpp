@@ -2,6 +2,7 @@
 // T032: bit-exact state round-trip + corruption handling (FR-011/FR-012).
 #include "TestHarness.h"
 #include <cstring>
+#include <limits>
 #include "polyhedra/presets/StateCodec.h"
 #include "polyhedra/plugin/PluginState.h"
 using namespace polyhedra::presets;
@@ -48,6 +49,22 @@ int main() {
     std::string bodyOut, error;
     REQUIRE(!polyhedra::plugin::decodeHostState(host, bodyOut, error));
     REQUIRE(error.find("digest") != std::string::npos);
+  });
+  failures += polyhedra::test::run("non-finite patches do not replace last good state", [] {
+    PatchState patch, loaded;
+    loaded.name = "keep";
+    loaded.values[0] = 0.8f;
+    patch.values[31] = std::numeric_limits<float>::quiet_NaN();
+    std::string error;
+    REQUIRE(!decode(encode(patch), loaded, error));
+    REQUIRE(loaded.name == "keep");
+    REQUIRE(loaded.values[0] == 0.8f);
+  });
+  failures += polyhedra::test::run("host body version must match the patch", [] {
+    std::string host = polyhedra::plugin::encodeHostState(encode(PatchState{}));
+    host[16] = 2;
+    std::string body, error;
+    REQUIRE(!polyhedra::plugin::decodeHostState(host, body, error));
   });
   return failures == 0 ? 0 : 1;
 }

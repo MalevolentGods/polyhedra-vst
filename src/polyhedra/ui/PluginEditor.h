@@ -38,7 +38,6 @@ class PluginEditor final : public juce::Component, private juce::Timer {
   void notifyParameter(int index, float native);
 
   std::shared_ptr<plugin::PluginSession> session_;
-  Steinberg::Vst::IEditController* controller_;
   plugin::Vst3Controller* controllerConcrete_;
   PolyhedraStyle style_;
   PresetBrowser browser_;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "polyhedra/plugin/Parameters.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 

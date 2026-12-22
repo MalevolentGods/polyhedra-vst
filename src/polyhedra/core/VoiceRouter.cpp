@@ -16,7 +16,20 @@ inline float velocityGain(float velocity, float depth) {
 void VoiceRouter::configure(int polyphony, MpeMode mpe, float bendRange,
                             float velocityDepth, float pressureDepth,
                             int modWheelRouting) {
-  polyphony_ = polyphony < 1 ? 1 : (polyphony > kMaxVoices ? kMaxVoices : polyphony);
+  const int next = std::clamp(polyphony, 1, kMaxVoices);
+  if (next != polyphony_) {
+    heldCount_ = 0;
+    if (next == 1 && voices_[0].gate)
+      monoNotes_[heldCount_++] = {voices_[0].channel, int(voices_[0].note), voices_[0].velocityGain};
+    polyphony_ = next;
+  }
+  if (mpe == MpeMode::Off && perNote_) {
+    perNote_ = mpeDetected_ = false;
+    for (auto& voice : voices_) {
+      voice.pressure = sharedPressure_;
+      voice.bendOffset = sharedBend_;
+    }
+  }
   mpe_ = mpe;
   bendRange_ = bendRange;
   velocityDepth_ = velocityDepth;
@@ -28,6 +41,10 @@ void VoiceRouter::configure(int polyphony, MpeMode mpe, float bendRange,
 void VoiceRouter::process(const VoiceEvent* events, int count) {
   for (int i = 0; i < count; ++i) {
     const VoiceEvent& event = events[i];
+    if (event.kind != VoiceEvent::Kind::AllNotesOff &&
+        (event.channel < 0 || event.channel >= 16 || !std::isfinite(event.value))) continue;
+    if ((event.kind == VoiceEvent::Kind::NoteOn || event.kind == VoiceEvent::Kind::NoteOff) &&
+        (event.note < 0 || event.note > 127)) continue;
     switch (event.kind) {
       case VoiceEvent::Kind::NoteOn:
         noteOn(event.channel, event.note, event.value);
@@ -36,15 +53,16 @@ void VoiceRouter::process(const VoiceEvent* events, int count) {
         noteOff(event.channel, event.note);
         break;
       case VoiceEvent::Kind::Pressure:
-        pressure(event.channel, event.value);
+        pressure(event.channel, std::clamp(event.value, 0.0f, 1.0f));
         break;
       case VoiceEvent::Kind::Bend:
-        bend(event.channel, event.value);
+        bend(event.channel, std::clamp(event.value, -bendRange_, bendRange_));
         break;
       case VoiceEvent::Kind::ModWheel:
-        modWheel_ = event.value;
+        modWheel_ = std::clamp(event.value, 0.0f, 1.0f);
         break;
       case VoiceEvent::Kind::AllNotesOff:
+        heldCount_ = 0;
         for (int v = 0; v < polyphony_; ++v) {
           voices_[v].gate = false;
           if (voices_[v].occupied) voices_[v].released = true;
@@ -60,7 +78,7 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
   // engine to per-note expression (contracts/midi-mapping.md).
   if (mpe_ == MpeMode::Auto && !perNote_) {
     for (int v = 0; v < polyphony_; ++v) {
-      if (voices_[v].occupied && voices_[v].channel != channel &&
+      if (voices_[v].gate && voices_[v].channel != channel &&
           voices_[v].channel >= 0) {
         perNote_ = true;
         mpeDetected_ = true;
@@ -74,19 +92,23 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
   if (mono) {
     // Mono: note stack with legato return; a new note while gated glides the
     // pitch without re-triggering the envelope (module gate semantics).
-    monoNotes_.push_back(note);
+    removeHeld(channel, note);
+    monoNotes_[heldCount_++] = {channel, note, velocityGain(velocity, velocityDepth_)};
     voices_[0].note = static_cast<float>(note);
     voices_[0].gate = true;
     voices_[0].occupied = true;
     voices_[0].released = false;
     voices_[0].active = true;
     voices_[0].channel = channel;
+    applyExpression(voices_[0]);
     voices_[0].velocityGain = velocityGain(velocity, velocityDepth_);
     voices_[0].age = ++clock_;
     return;
   }
   const int slot = findVoice(channel, note);
   if (slot >= 0) {  // same-pitch retrigger: reuse the voice, no steal
+    voices_[slot].channel = channel;
+    applyExpression(voices_[slot]);
     voices_[slot].note = static_cast<float>(note);
     voices_[slot].gate = true;
     voices_[slot].released = false;
@@ -98,8 +120,7 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
   const int target = allocateVoice(channel, note);
   voices_[target].channel = channel;
   voices_[target].note = static_cast<float>(note);
-  voices_[target].bendOffset = perNote_ ? 0.0f : sharedBend_;
-  voices_[target].pressure = perNote_ ? 0.0f : sharedPressure_;
+  applyExpression(voices_[target]);
   voices_[target].gate = true;
   voices_[target].occupied = true;
   voices_[target].released = false;
@@ -108,25 +129,42 @@ void VoiceRouter::noteOn(int channel, int note, float velocity) {
   voices_[target].age = ++clock_;
 }
 
+void VoiceRouter::removeHeld(int channel, int note) {
+  const auto end = monoNotes_.begin() + heldCount_;
+  const auto next = std::remove_if(monoNotes_.begin(), end, [&](const HeldNote& held) {
+    return held.note == note && (!perNote_ || held.channel == channel);
+  });
+  heldCount_ = int(next - monoNotes_.begin());
+}
+
 void VoiceRouter::noteOff(int channel, int note) {
   if (polyphony_ == 1) {
-    monoNotes_.erase(std::remove(monoNotes_.begin(), monoNotes_.end(), note),
-                     monoNotes_.end());
-    if (!monoNotes_.empty()) {
-      voices_[0].note = static_cast<float>(monoNotes_.back());  // legato return
+    removeHeld(channel, note);
+    if (heldCount_) {
+      const auto& held = monoNotes_[heldCount_ - 1];
+      voices_[0].note = float(held.note);
+      voices_[0].channel = held.channel;
+      applyExpression(voices_[0]);
+      voices_[0].velocityGain = held.gain;
       return;
     }
-    voices_[0].gate = false;
-    voices_[0].released = true;
-    return;
   }
-  const int slot = findVoice(channel, note);
-  if (slot < 0) return;
-  voices_[slot].gate = false;
-  voices_[slot].released = true;
+  for (int i = 0; i < polyphony_; ++i) {
+    auto& voice = voices_[i];
+    if (voice.note == note && voice.occupied && (!perNote_ || voice.channel == channel)) {
+      voice.gate = false;
+      voice.released = true;
+    }
+  }
+}
+
+void VoiceRouter::applyExpression(VoiceState& voice) {
+  voice.bendOffset = perNote_ ? channelBend_[voice.channel] : sharedBend_;
+  voice.pressure = perNote_ ? channelPressure_[voice.channel] : sharedPressure_;
 }
 
 void VoiceRouter::pressure(int channel, float value) {
+  channelPressure_[channel] = value * pressureDepth_;
   if (perNote_) {
     for (int v = 0; v < polyphony_; ++v) {
       if (voices_[v].occupied && voices_[v].channel == channel) {
@@ -140,6 +178,7 @@ void VoiceRouter::pressure(int channel, float value) {
 }
 
 void VoiceRouter::bend(int channel, float semitones) {
+  channelBend_[channel] = semitones;
   if (perNote_) {
     for (int v = 0; v < polyphony_; ++v) {
       if (voices_[v].occupied && voices_[v].channel == channel) {
@@ -216,19 +255,14 @@ int VoiceRouter::allocateVoice(int channel, int note) {
 }
 
 void VoiceRouter::noteResets() {
-  monoNotes_.clear();
-  for (int v = 0; v < kMaxVoices; ++v) {
-    voices_[v].gate = false;
-    voices_[v].occupied = false;
-    voices_[v].released = false;
-    voices_[v].channel = -1;
-    voices_[v].pressure = 0.0f;
-    voices_[v].bendOffset = 0.0f;
-  }
+  heldCount_ = 0;
+  for (auto& voice : voices_) voice = VoiceState{};
+  std::fill_n(channelPressure_, 16, 0.0f);
+  std::fill_n(channelBend_, 16, 0.0f);
   sharedPressure_ = 0.0f;
   sharedBend_ = 0.0f;
   modWheel_ = 0.0f;
-  perNote_ = mpe_ == MpeMode::Off;
+  perNote_ = false;
   mpeDetected_ = false;
 }
 

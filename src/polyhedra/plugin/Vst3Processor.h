@@ -3,7 +3,7 @@
 // the shell — the core Engine owns all synthesis).
 #pragma once
 #include <memory>
-#include <vector>
+#include <atomic>
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
@@ -34,7 +34,6 @@ class Vst3Processor final : public Steinberg::Vst::AudioEffect {
   Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) override;
   Steinberg::tresult PLUGIN_API setState(Steinberg::IBStream* state) override;
   Steinberg::uint32 PLUGIN_API getTailSamples() override;
-  Steinberg::tresult PLUGIN_API connect(Steinberg::Vst::IConnectionPoint* other) override;
   Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) override;
 
   std::shared_ptr<PluginSession> session() const { return session_; }
@@ -44,7 +43,6 @@ class Vst3Processor final : public Steinberg::Vst::AudioEffect {
   REFCOUNT_METHODS(Steinberg::Vst::AudioEffect)
 
  private:
-  void ensureEngine();
   void applyCurrentParameters();
 
   std::shared_ptr<PluginSession> session_;
@@ -52,9 +50,10 @@ class Vst3Processor final : public Steinberg::Vst::AudioEffect {
   MidiInput midi_;
   double sampleRate_{48000.0};
   int maxFrames_{512};
-  bool active_{false};
-  std::vector<float> interleave_;  // preallocated at setActive (RT-safe reuse)
-  Steinberg::Vst::IConnectionPoint* controller_{nullptr};
+  bool resetOnActivation_{false};
+  std::atomic<bool> panicRequested_{false};
+  std::atomic<unsigned> patchVersion_{0};
+  unsigned appliedVersion_{0};
 };
 
 }  // namespace polyhedra::plugin

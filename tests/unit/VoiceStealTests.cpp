@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // T042: voice stealing at the 4-voice limit (data-model.md Voice policy).
 #include "TestHarness.h"
+#include <vector>
 #include <cmath>
 #include "polyhedra/core/Engine.h"
 using namespace polyhedra::core;

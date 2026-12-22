@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // T041: MPE detection, per-note expression, bend range, mod-wheel routing.
 #include "TestHarness.h"
+#include <vector>
 #include <cmath>
 #include "polyhedra/core/VoiceRouter.h"
 using namespace polyhedra::core;

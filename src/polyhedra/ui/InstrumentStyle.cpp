@@ -47,16 +47,14 @@ void PolyhedraStyle::drawRotarySlider(juce::Graphics& g, int x, int y, int width
   g.strokePath(fill, juce::PathStrokeType(lineThickness, juce::PathStrokeType::curved,
                                           juce::PathStrokeType::rounded));
 
-  // Polyhedral needle: a faceted wedge rather than a plain line.
+  // JUCE arcs start at twelve o'clock and turn clockwise.
   juce::Path needle;
   const float needleLength = radius * 0.78f;
-  needle.startNewSubPath(centre.x, centre.y);
-  needle.lineTo(centre.x + needleLength * std::cos(angle - 0.10f),
-                centre.y + needleLength * std::sin(angle - 0.10f));
-  needle.lineTo(centre.x + needleLength * std::cos(angle),
-                centre.y + needleLength * std::sin(angle));
-  needle.lineTo(centre.x + needleLength * std::cos(angle + 0.10f),
-                centre.y + needleLength * std::sin(angle + 0.10f));
+  needle.startNewSubPath(centre);
+  for (float delta : {-0.10f, 0.0f, 0.10f}) {
+    needle.lineTo(centre.x + needleLength * std::sin(angle + delta),
+                  centre.y - needleLength * std::cos(angle + delta));
+  }
   needle.closeSubPath();
   g.setColour(ink::text);
   g.fillPath(needle);
@@ -138,10 +136,10 @@ void GeometryView::resized() {
   const float radius = std::min(bounds.getWidth(), bounds.getHeight()) * 0.5f;
   rim_.clear();
   // Polyhedral emblem: hexagonal rim + three triangular strands.
-  rim_.addPolygon(centre, radius, 6, -juce::MathConstants<float>::halfPi);
+  rim_.addPolygon(centre, 6, radius, -juce::MathConstants<float>::halfPi);
   for (int strand = 0; strand < 3; ++strand) {
     strands_[size_t(strand)].clear();
-    const float offset = float(strand) * juce::MathConstants<float>::twoPi / 3.0f;
+    const float offset = float(strand) * juce::MathConstants<float>::twoPi / 9.0f;
     juce::Path triangle;
     for (int corner = 0; corner < 3; ++corner) {
       const float angle = offset + float(corner) * juce::MathConstants<float>::twoPi / 3.0f;

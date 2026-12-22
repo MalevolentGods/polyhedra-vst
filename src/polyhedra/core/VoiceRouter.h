@@ -6,7 +6,7 @@
 // expression changes never compound. No host concepts.
 #pragma once
 #include <cstdint>
-#include <vector>
+#include <array>
 
 #include "polyhedra/core/EngineParams.h"
 
@@ -16,10 +16,10 @@ enum class MpeMode { Auto, Off };
 
 struct VoiceEvent {
   enum class Kind { NoteOn, NoteOff, Pressure, Bend, ModWheel, AllNotesOff };
-  Kind kind;
-  int channel;   // MIDI channel as delivered (MPE routing input)
-  int note;      // 0..127 (NoteOn/NoteOff)
-  float value;   // native units per contracts/midi-mapping.md
+  Kind kind{};
+  int channel{};   // MIDI channel as delivered (MPE routing input)
+  int note{};      // 0..127 (NoteOn/NoteOff)
+  float value{};   // native units per contracts/midi-mapping.md
   int position{0};  // sample offset from the start of the render call
 };
 
@@ -70,7 +70,11 @@ class VoiceRouter {
   int oldestGated() const;
 
   VoiceState voices_[kMaxVoices]{};
-  std::vector<int> monoNotes_;  // mono legato stack (highest-pressed priority)
+  // At most one held entry per channel/key, including retriggers.
+  struct HeldNote { int channel, note; float gain; };
+  std::array<HeldNote, 16 * 128> monoNotes_{};
+  int heldCount_{0};
+  void removeHeld(int channel, int note);
   int polyphony_{4};
   MpeMode mpe_{MpeMode::Auto};
   bool perNote_{false};
@@ -81,6 +85,9 @@ class VoiceRouter {
   int modWheelRouting_{0};
   float modWheel_{0.0f};
   float sharedBend_{0.0f};
+  float channelPressure_[16]{};
+  float channelBend_[16]{};
+  void applyExpression(VoiceState& voice);
   float sharedPressure_{0.0f};
   std::uint32_t clock_{0};
 };

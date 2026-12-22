@@ -110,7 +110,7 @@ class PluginView final : public CPluginView {
 
  private:
   std::shared_ptr<plugin::PluginSession> session_;
-  IEditController* controller_{nullptr};
+  Vst::IEditController* controller_{nullptr};
   std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui_;
   std::unique_ptr<PluginEditor> editor_;
 };

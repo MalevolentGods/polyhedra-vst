@@ -23,8 +23,8 @@ class PresetBrowser final : public juce::Component {
 
  private:
   void loadSelected();
-  void saveCurrent();
-  void exportCurrent();
+  void saveCurrent(bool exportFile);
+  presets::PatchState currentPatch() const;
   void importFile();
   void deleteCurrent();
   void notifyParameter(int index, float native);
@@ -39,6 +39,8 @@ class PresetBrowser final : public juce::Component {
   juce::Label currentName_;
   juce::String currentPresetName_{"Init"};
   bool dirty_{false};
+  bool userPreset_{false};
+  std::unique_ptr<juce::FileChooser> chooser_;
 };
 
 }  // namespace polyhedra::ui

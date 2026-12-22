@@ -2,6 +2,7 @@
 // T033: portable preset container (contracts/preset-format.md).
 #include "TestHarness.h"
 #include <cstring>
+#include <limits>
 #include "polyhedra/presets/PortablePreset.h"
 using namespace polyhedra::presets;
 namespace {
@@ -42,6 +43,14 @@ int main() {
     std::string bytes = encodeContainer(sample());
     PortablePreset sink3;
     REQUIRE(decodeContainer(bytes.substr(0, 20), sink3) == PresetError::Malformed);
+  });
+  failures += polyhedra::test::run("invalid body version and truncated digest are rejected", [] {
+    auto bytes = encodeContainer(sample());
+    PortablePreset out;
+    bytes[16] = 2;
+    REQUIRE(decodeContainer(bytes, out) == PresetError::Unsupported);
+    bytes.resize(32);
+    REQUIRE(decodeContainer(bytes, out) == PresetError::Malformed);
   });
   return failures == 0 ? 0 : 1;
 }

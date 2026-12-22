@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Portable preset container (contracts/preset-format.md).
-// Layout: magic(8) | formatVersion u32 | headerSize u32=32 | bodyVersion u32 |
+// Layout: magic(8) | formatVersion u32 | headerSize u32=24 | bodyVersion u32 |
 //         bodyBytes u32 | digest(16, SHA-256(body) truncated) | body
 #pragma once
 #include <string>
@@ -33,7 +33,8 @@ std::string encodeContainer(const PatchState& state);
 PresetError decodeContainer(const std::string& bytes, PortablePreset& out);
 
 // Durable atomic write: temp file -> fsync -> rename. Returns Io on failure.
-PresetError writeContainerFile(const std::string& path, const std::string& bytes);
+PresetError writeContainerFile(const std::string& path, const std::string& bytes,
+                               bool replace = true);
 
 // Read a container file.
 PresetError readContainerFile(const std::string& path, std::string& bytes);

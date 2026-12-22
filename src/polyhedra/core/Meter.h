@@ -4,7 +4,7 @@
 // copy the latest published snapshot without locks.
 #pragma once
 #include <atomic>
-#include <cstring>
+#include <cstdint>
 
 #include "polyhedra/core/EngineParams.h"
 
@@ -21,19 +21,41 @@ struct MeterSnapshot {
 class Meter {
  public:
   void publish(const MeterSnapshot& snapshot) {
-    const unsigned next = (published_.load(std::memory_order_relaxed) + 1u) & 1u;
-    slots_[next] = snapshot;  // POD copy; writer owns this slot until flip
-    published_.store(next, std::memory_order_release);
+    // A slow reader may span arbitrarily many publications. Keep the fields
+    // atomic and use an odd sequence number while a snapshot is incomplete.
+    ++sequence_;
+    master_ = snapshot.masterLevel;
+    exciter_ = snapshot.exciterLevel;
+    resonator_ = snapshot.resonatorLevel;
+    unsigned flags = snapshot.error ? 1u : 0u;
+    for (int i = 0; i < kMaxVoices; ++i)
+      if (snapshot.voiceActive[i]) flags |= 2u << i;
+    flags_ = flags;
+    ++sequence_;
   }
 
   MeterSnapshot latest() const {
-    const unsigned index = published_.load(std::memory_order_acquire);
-    return slots_[index];  // copy out; writer never mutates the published slot
+    MeterSnapshot snapshot;
+    for (;;) {
+      const unsigned before = sequence_.load();
+      if (before & 1u) continue;
+      snapshot.masterLevel = master_;
+      snapshot.exciterLevel = exciter_;
+      snapshot.resonatorLevel = resonator_;
+      const unsigned flags = flags_;
+      if (sequence_.load() != before) continue;
+      snapshot.error = (flags & 1u) != 0;
+      for (int i = 0; i < kMaxVoices; ++i)
+        snapshot.voiceActive[i] = (flags & (2u << i)) != 0;
+      return snapshot;
+    }
   }
 
  private:
-  MeterSnapshot slots_[2]{};
-  std::atomic<unsigned> published_{0};
+  static_assert(std::atomic<float>::is_always_lock_free &&
+                std::atomic<unsigned>::is_always_lock_free);
+  std::atomic<unsigned> sequence_{0}, flags_{0};
+  std::atomic<float> master_{0}, exciter_{0}, resonator_{0};
 };
 
 }  // namespace polyhedra::core

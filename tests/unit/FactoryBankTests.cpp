@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // T038 build-time factory bank validation (FR-008, SC-005).
 #include "TestHarness.h"
+#include <vector>
 
 #include <cmath>
 #include <set>
