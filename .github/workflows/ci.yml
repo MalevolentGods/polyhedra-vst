@@ -96,23 +96,67 @@ jobs:
 
   publish:
     needs: package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: LICENSE
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # Use the same packager as recovery, before the release is public.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MalevolentGods/mg-catalog
+          ref: 9450aca66dab6f188053cfd283f41f042e02ae2f
+          path: catalog
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          path: archives
           merge-multiple: true
-      - name: Publish both archives together
+      - name: Build and verify signed MG Launcher packages
+        env:
+          MG_KEY: ${{ secrets.MG_VST3_SIGNING_KEY }}
+        run: |
+          cd catalog
+          python3 - <<'PY'
+          import json, os, tempfile
+          from pathlib import Path
+          from plugins import RELEASE, check, pack, sha, validate, verify
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          archives = Path("../archives")
+          with tempfile.TemporaryDirectory() as tmp:
+              key = Path(tmp) / "key.pem"
+              key.write_text(os.environ.pop("MG_KEY"))
+              pack("polyhedra", tag, archives, archives, key, Path("../LICENSE").read_bytes())
+
+          manifest = json.loads((archives / "mg-plugin.json").read_bytes())
+          data = verify("polyhedra", manifest, RELEASE)
+          check(data["id"] == "polyhedra" and data["tag"] == tag)
+          check(data["notices"] == sha((archives / "mg-vst3-notices.zip").read_bytes()))
+          mac, windows = data["builds"]
+          for platform, build in [("mac", mac), ("windows", windows)]:
+              package = archives / f"mg-polyhedra-{tag}-{platform}.zip"
+              validate("polyhedra", tag, build, platform == "mac", package.read_bytes())
+          PY
+      - name: Publish and verify all six release assets
+        working-directory: archives
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes --title "Polyhedra $GITHUB_REF_NAME" \
-            "Polyhedra-$GITHUB_REF_NAME-macOS-arm64.zip" \
+          assets=(
+            "Polyhedra-$GITHUB_REF_NAME-macOS-arm64.zip"
             "Polyhedra-$GITHUB_REF_NAME-Windows-x64.zip"
-      - name: Publish signed VST3 packages for MG Launcher
-        uses: MalevolentGods/mg-catalog/vst3@9450aca66dab6f188053cfd283f41f042e02ae2f
-        with:
-          token: ${{ github.token }}
-          signing-key: ${{ secrets.MG_VST3_SIGNING_KEY }}
+            "mg-polyhedra-$GITHUB_REF_NAME-mac.zip"
+            "mg-polyhedra-$GITHUB_REF_NAME-windows.zip"
+            mg-vst3-notices.zip mg-plugin.json
+          )
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Polyhedra $GITHUB_REF_NAME" "${assets[@]}"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
+            jq -e --args '.isDraft == false and
+              ($ARGS.positional - [.assets[] | select(.state == "uploaded") | .name] == [])' "${assets[@]}"
