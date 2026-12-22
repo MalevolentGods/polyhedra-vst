@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: MalevolentGods/mg-catalog
-          ref: 9450aca66dab6f188053cfd283f41f042e02ae2f
+          ref: ea6e739f6dcead5a60050f99ec24cf915d582dce
           persist-credentials: false
       - name: Package the existing release archives
         env:
@@ -35,11 +35,28 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected vX.Y.Z"; exit 1; }
           # A dispatch runs on main. Give only the packager the release tag context.
           GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$TAG" python3 plugins.py
-      - name: Verify all four launcher assets are published
+      - name: Verify published packages against the signed manifest
         run: |
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
-            jq -e --arg tag "$TAG" '
-              .isDraft == false and
-              (["mg-plugin.json", "mg-vst3-notices.zip",
-                "mg-polyhedra-\($tag)-mac.zip", "mg-polyhedra-\($tag)-windows.zip"]
-               - [.assets[].name] == [])'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p mg-plugin.json -D "$RUNNER_TEMP"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from plugins import RELEASE, check, check_targets, verify
+
+          tag = os.environ["TAG"]
+          folder = Path(os.environ["RUNNER_TEMP"])
+          release = json.loads((folder / "release.json").read_bytes())
+          check(not release["isDraft"])
+          assets = {a["name"]: a["digest"] for a in release["assets"] if a["state"] == "uploaded"}
+          data = verify("polyhedra", json.loads((folder / "mg-plugin.json").read_bytes()), RELEASE)
+          check(data["id"] == "polyhedra" and data["tag"] == tag)
+          check(assets["mg-vst3-notices.zip"] == "sha256:" + data["notices"])
+          check_targets([b["package"]["target"] for b in data["builds"]])
+          for build in data["builds"]:
+              package = build["package"]
+              platform = {"darwin-aarch64": "mac", "windows-x86_64": "windows"}[package["target"]]
+              name = f"mg-polyhedra-{tag}-{platform}.zip"
+              check(package["parts"][0]["assetName"] == name)
+              check(assets[name] == "sha256:" + package["archiveSha256"])
+          PY
