@@ -15,7 +15,7 @@ plus the module's space/reverb section and its alternate ("easter egg") voice.
 
 ## Platforms
 
-- macOS 26+ (Apple Silicon; universal builds on request)
+- macOS 14+ (Apple Silicon; universal builds on request)
 - Windows 11 x64
 
 ## Building

@@ -54,6 +54,8 @@ polyhedra_suite(EditorTests integration/EditorTests.cpp)
 target_link_libraries(EditorTests PRIVATE polyhedra_vst3_lib)
 polyhedra_suite(ModuleTests integration/ModuleTests.cpp)
 if(APPLE)
+  add_test(NAME MacOSBundleTests COMMAND /bin/bash
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-macos-bundle.sh" "$<TARGET_BUNDLE_DIR:Polyhedra>")
   set_source_files_properties(integration/ModuleTests.cpp PROPERTIES
     LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
 endif()
