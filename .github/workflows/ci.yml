@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "001-*"]
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure
+        run: cmake --preset dev
+      - name: Build (warnings-as-errors)
+        run: cmake --build build/dev -j
+      - name: Test
+        run: ctest --test-dir build/dev --output-on-failure
+      - name: Validator gate
+        run: python3 scripts/build-sdk-validator.py build/dev/Polyhedra.vst3
+      - name: ASAN
+        run: |
+          cmake --preset asan
+          cmake --build build/asan -j
+          ctest --test-dir build/asan --output-on-failure -E "Lifecycle"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure
+        run: cmake --preset dev-win
+      - name: Build (warnings-as-errors)
+        run: cmake --build build/dev-win -j
+      - name: Test
+        run: ctest --test-dir build/dev-win --output-on-failure

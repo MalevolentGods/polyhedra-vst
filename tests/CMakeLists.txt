@@ -1,0 +1,42 @@
+# Test suites. Family pattern: plain main() binaries per suite, registered
+# with CTest. Every suite below is written test-first per tasks.md.
+
+function(polyhedra_suite name)
+  add_executable(${name} ${ARGN})
+  target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
+  target_link_libraries(${name} PRIVATE polyhedra_core)
+  polyhedra_warnings(${name})
+  add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "SRC_DIR=${PROJECT_SOURCE_DIR}")
+endfunction()
+
+# Foundational (Phase 2)
+polyhedra_suite(CoreBuildTests unit/CoreBuildTests.cpp)
+polyhedra_suite(ParameterRegistryTests unit/ParameterRegistryTests.cpp)
+polyhedra_suite(EngineConfigTests unit/EngineConfigTests.cpp)
+polyhedra_suite(MeterTests unit/MeterTests.cpp)
+
+# User Story 1 (Phase 3)
+polyhedra_suite(ParityTests reference/ParityTests.cpp)
+polyhedra_suite(VoiceRouterTests unit/VoiceRouterTests.cpp)
+polyhedra_suite(LifecycleTests integration/LifecycleTests.cpp)
+polyhedra_suite(RateSweepTests reference/RateSweepTests.cpp)
+
+# User Story 2 (Phase 4)
+polyhedra_suite(ParameterMappingTests unit/ParameterMappingTests.cpp)
+polyhedra_suite(SectionDepthTests unit/SectionDepthTests.cpp)
+polyhedra_suite(CharacterTests reference/CharacterTests.cpp)
+polyhedra_suite(CompletenessTests reference/CompletenessTests.cpp)
+
+# User Story 3 (Phase 5)
+polyhedra_suite(StateSerializationTests unit/StateSerializationTests.cpp)
+polyhedra_suite(PortablePresetTests unit/PortablePresetTests.cpp)
+polyhedra_suite(PresetBankTests unit/PresetBankTests.cpp)
+polyhedra_suite(FactoryBankTests unit/FactoryBankTests.cpp)
+
+# User Story 4 (Phase 6)
+polyhedra_suite(MidiMappingTests unit/MidiMappingTests.cpp)
+polyhedra_suite(VoiceStealTests unit/VoiceStealTests.cpp)
+
+# User Story 5 (Phase 7)
+polyhedra_suite(EditorLayoutTests unit/EditorLayoutTests.cpp)

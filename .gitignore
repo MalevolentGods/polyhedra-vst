@@ -1,0 +1,33 @@
+# Build output
+build/
+build-*/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+
+# VST3 bundles produced locally
+*.vst3/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+*.tmp
+
+# Python tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Logs and env
+*.log
+.env
+.env.*
