@@ -108,6 +108,36 @@ int main() {
         for (int j = 0; j < 128; ++j) REQUIRE(std::abs(channel[j]) <= 1);
     }
   });
+  for (bool offline : {false, true}) {
+    failures += test::run(offline ? "offline setup discards the live voice"
+                                  : "processing restart discards a pending attack", [offline] {
+      Host host;
+      host.processor.setProcessing(true);
+      host.note(offline ? 0 : 127);
+      REQUIRE(host.processor.process(host.data) == kResultOk);
+      host.events.clear();
+      if (offline) {
+        REQUIRE(host.processor.setActive(false) == kResultOk);
+        host.setup.processMode = host.data.processMode = kOffline;
+        REQUIRE(host.processor.setupProcessing(host.setup) == kResultOk);
+        REQUIRE(host.processor.setActive(true) == kResultOk);
+      } else {
+        host.processor.setProcessing(false);
+        host.processor.setProcessing(true);
+      }
+      for (int block = 0; block < 8; ++block) {
+        REQUIRE(host.processor.process(host.data) == kResultOk);
+        for (auto* channel : host.channels)
+          for (int i = 0; i < host.data.numSamples; ++i) REQUIRE(channel[i] == 0);
+      }
+      host.note();
+      REQUIRE(host.processor.process(host.data) == kResultOk);
+      bool audible = false;
+      for (int i = 0; i < host.data.numSamples; ++i)
+        audible |= std::abs(host.right[i]) > 1e-6f;
+      REQUIRE(audible);
+    });
+  }
   failures += test::run("dense automation does not drop the last valid point", [] {
     Host host;
     int32 index{};
