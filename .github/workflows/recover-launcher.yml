@@ -60,3 +60,15 @@ jobs:
               check(package["parts"][0]["assetName"] == name)
               check(assets[name] == "sha256:" + package["archiveSha256"])
           PY
+
+  notify-catalog:
+    needs: recover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: MalevolentGods/mg-catalog/notify@f92aab854f12b335ba6dfa5abfff72720db3c711
+        with:
+          tag: ${{ inputs.tag }}

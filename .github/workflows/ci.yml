@@ -167,3 +167,15 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
             jq -e --args '.isDraft == false and
               ($ARGS.positional - [.assets[] | select(.state == "uploaded") | .name] == [])' "${assets[@]}"
+
+  notify-catalog:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: MalevolentGods/mg-catalog/notify@f92aab854f12b335ba6dfa5abfff72720db3c711
+        with:
+          tag: ${{ github.ref_name }}
