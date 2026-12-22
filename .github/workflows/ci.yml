@@ -109,7 +109,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: MalevolentGods/mg-catalog
-          ref: 9450aca66dab6f188053cfd283f41f042e02ae2f
+          ref: ea6e739f6dcead5a60050f99ec24cf915d582dce
           path: catalog
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -124,7 +124,7 @@ jobs:
           python3 - <<'PY'
           import json, os, tempfile
           from pathlib import Path
-          from plugins import RELEASE, check, pack, sha, validate, verify
+          from plugins import RELEASE, check, check_targets, pack, sha, validate, verify
 
           tag = os.environ["GITHUB_REF_NAME"]
           archives = Path("../archives")
@@ -137,24 +137,31 @@ jobs:
           data = verify("polyhedra", manifest, RELEASE)
           check(data["id"] == "polyhedra" and data["tag"] == tag)
           check(data["notices"] == sha((archives / "mg-vst3-notices.zip").read_bytes()))
-          mac, windows = data["builds"]
-          for platform, build in [("mac", mac), ("windows", windows)]:
+          platforms = {
+              "darwin-aarch64": ("mac", "macOS-arm64"),
+              "windows-x86_64": ("windows", "Windows-x64"),
+          }
+          check_targets([build["package"]["target"] for build in data["builds"]])
+          assets = ["mg-vst3-notices.zip", "mg-plugin.json"]
+          for build in data["builds"]:
+              platform, suffix = platforms[build["package"]["target"]]
+              original = f"Polyhedra-{tag}-{suffix}.zip"
+              check((archives / original).is_file())
               package = archives / f"mg-polyhedra-{tag}-{platform}.zip"
               validate("polyhedra", tag, build, platform == "mac", package.read_bytes())
+              assets.extend([original, package.name])
+          (Path(os.environ["RUNNER_TEMP"]) / "release-assets").write_text("\n".join(assets) + "\n")
           PY
-      - name: Publish and verify all six release assets
+      - name: Publish and verify the signed platform assets
         working-directory: archives
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets=(
-            "Polyhedra-$GITHUB_REF_NAME-macOS-arm64.zip"
-            "Polyhedra-$GITHUB_REF_NAME-Windows-x64.zip"
-            "mg-polyhedra-$GITHUB_REF_NAME-mac.zip"
-            "mg-polyhedra-$GITHUB_REF_NAME-windows.zip"
-            mg-vst3-notices.zip mg-plugin.json
-          )
+          assets=()
+          while IFS= read -r asset; do
+            assets+=("$asset")
+          done < "$RUNNER_TEMP/release-assets"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "Polyhedra $GITHUB_REF_NAME" "${assets[@]}"
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
