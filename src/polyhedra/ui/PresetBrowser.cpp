@@ -18,6 +18,7 @@ PresetBrowser::PresetBrowser(std::shared_ptr<plugin::PluginSession> session,
                              plugin::Vst3Controller* controller, juce::Component* editor)
     : session_(std::move(session)), controller_(controller), editor_(editor) {
   addAndMakeVisible(listBox_);
+  listBox_.setJustificationType(juce::Justification::centred);
   listBox_.onChange = [this] { loadSelected(); };
   for (auto* button : {&loadButton_, &saveButton_, &deleteButton_, &exportButton_,
                        &importButton_}) {
@@ -62,14 +63,12 @@ void PresetBrowser::setCurrentName(const juce::String& name, bool dirty) {
 }
 
 void PresetBrowser::resized() {
-  auto bounds = getLocalBounds();
-  currentName_.setBounds(bounds.removeFromLeft(180).reduced(4, 8));
-  listBox_.setBounds(bounds.removeFromLeft(240).reduced(4, 6));
-  loadButton_.setBounds(bounds.removeFromLeft(64).reduced(3, 8));
-  saveButton_.setBounds(bounds.removeFromLeft(64).reduced(3, 8));
-  deleteButton_.setBounds(bounds.removeFromLeft(64).reduced(3, 8));
-  exportButton_.setBounds(bounds.removeFromLeft(64).reduced(3, 8));
-  importButton_.setBounds(bounds.removeFromLeft(64).reduced(3, 8));
+  auto bounds = getLocalBounds().withSizeKeepingCentre(getWidth(), std::max(26, getHeight()*10/19));
+  const int actionWidth = getWidth() * 81 / 776;
+  currentName_.setBounds(bounds.removeFromLeft(getWidth() * 90 / 776));
+  listBox_.setBounds(bounds.removeFromLeft(bounds.getWidth() - 5 * actionWidth).reduced(5, 0));
+  for (auto* button : {&loadButton_, &saveButton_, &deleteButton_, &exportButton_, &importButton_})
+    button->setBounds(bounds.removeFromLeft(actionWidth).reduced(3, 0));
 }
 
 void PresetBrowser::notifyParameter(int index, float native) {

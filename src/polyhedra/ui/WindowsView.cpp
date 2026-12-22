@@ -56,7 +56,7 @@ class PluginView final : public CPluginView {
         return kInvalidArgument;
       }
       gui_ = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
-      editor_ = std::make_unique<PluginEditor>(session_, controller_);
+      editor_ = std::make_unique<EditorFrame>(session_, controller_);
       editor_->addToDesktop(0, parent);
       if (!editor_->getPeer()) {
         detach();
@@ -112,7 +112,7 @@ class PluginView final : public CPluginView {
   std::shared_ptr<plugin::PluginSession> session_;
   Vst::IEditController* controller_{nullptr};
   std::unique_ptr<juce::ScopedJuceInitialiser_GUI> gui_;
-  std::unique_ptr<PluginEditor> editor_;
+  std::unique_ptr<EditorFrame> editor_;
 };
 
 }  // namespace
