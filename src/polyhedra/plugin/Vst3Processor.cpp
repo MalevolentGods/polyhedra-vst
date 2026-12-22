@@ -57,12 +57,16 @@ tresult PLUGIN_API Vst3Processor::canProcessSampleSize(int32 symbolicSampleSize)
 }
 
 tresult PLUGIN_API Vst3Processor::setupProcessing(ProcessSetup& setup) {
+  const bool offlineBoundary = setup.processMode == kOffline || processSetup.processMode == kOffline;
   if (!engine_ || setup.maxSamplesPerBlock <= 0 ||
       !(setup.sampleRate >= 32000 && setup.sampleRate <= 192000) ||
       AudioEffect::setupProcessing(setup) != kResultOk) return kResultFalse;
   sampleRate_ = setup.sampleRate;
   maxFrames_ = setup.maxSamplesPerBlock;
   engine_->setSampleRate(sampleRate_);
+  // Keep held notes across live buffer/rate changes, but never carry
+  // live voices into a bounce or reuse the previous bounce's tail.
+  if (offlineBoundary) engine_->noteResets();
   resetOnActivation_ = false;
   return kResultOk;
 }
@@ -72,6 +76,13 @@ tresult PLUGIN_API Vst3Processor::setActive(TBool state) {
   if (state && resetOnActivation_) engine_->noteResets();
   resetOnActivation_ = !state;
   return AudioEffect::setActive(state);
+}
+
+tresult PLUGIN_API Vst3Processor::setProcessing(TBool state) {
+  if (!engine_) return kResultFalse;
+  // Reset on stop so MIDI queued before the next audio block survives.
+  if (!state) engine_->noteResets();
+  return kResultOk;
 }
 
 void Vst3Processor::applyCurrentParameters() {

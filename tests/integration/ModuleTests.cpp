@@ -122,6 +122,8 @@ int main() {
       data.numOutputs = 1;
       data.outputs = &bus;
       data.numSamples = setup.maxSamplesPerBlock;
+      REQUIRE(processor->process(data) == kResultOk);
+      for (int i = 0; i < data.numSamples; ++i) REQUIRE(left[i] == 0 && right[i] == 0);
       EventList events;
       Event event{};
       event.type = Event::kNoteOnEvent;
